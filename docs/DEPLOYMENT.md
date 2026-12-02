@@ -5,6 +5,7 @@ Status labels describe current repository evidence. External project settings ca
 ## Build and start
 
 - [ ] Install from lockfiles: `npm ci`, `npm --prefix server ci`, `npm --prefix clint ci`.
+- [ ] For the Render API service, set **Root Directory** to `server`, **Build Command** to `npm run build`, and **Start Command** to `npm start`. The build script runs `npm ci` from `server/` before the syntax check, so the runtime dependencies (including Express) are installed from `server/package-lock.json`.
 - [ ] Build frontend: `npm --prefix clint run build`; publish `clint/dist` using a static host. The latest supplied report says this build passed; not rerun for this documentation task.
 - [ ] Start API with `npm --prefix server start` (`node index.js`); platform must provide a listening port through `PORT` or allow default 2000.
 - [ ] Configure static host fallback to `clint/index.html` for client-side routes if needed; no hosted routing configuration is present in this repo.
