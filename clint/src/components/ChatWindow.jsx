@@ -1,19 +1,15 @@
 import Message from "./Message";
 import WelcomeScreen from "./WelcomeScreen";
 import ChatInput from "./ChatInput";
-import Header from "./Header";
 
 export default function ChatWindow({
   messages,
   onSend,
   loading,
   loadingHistory,
-  onToggleSidebar,
 }) {
   return (
     <>
-      <Header onToggleSidebar={onToggleSidebar} />
-
       <div className="flex min-h-0 flex-1 flex-col">
         {loadingHistory ? (
           <div className="flex flex-1 items-center justify-center text-sm text-gray-400">
@@ -29,8 +25,9 @@ export default function ChatWindow({
               ))}
 
               {loading && (
-                <div className="px-4 py-5 text-sm text-gray-400">
-                  Pragya is thinking...
+                <div className="flex items-center gap-3 px-4 py-5 text-sm text-gray-400 animate-pulse">
+                  <div className="h-2 w-2 rounded-full bg-emerald-400"></div>
+                  <span>Pragya is searching and synthesizing answer...</span>
                 </div>
               )}
             </div>

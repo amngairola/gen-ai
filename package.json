@@ -1,21 +1,34 @@
 {
-  "name": "genai",
+  "name": "pragya-ai",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Pragya AI - Conversational Web Search Agent with Long-Term Memory & Historical Verification",
+  "main": "server/index.js",
+  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "node devRunner.js",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix clint run dev",
+    "test": "node --test tests/**/*.test.js"
   },
-  "keywords": [],
+  "keywords": [
+    "ai-agent",
+    "rag",
+    "web-search",
+    "groq",
+    "tavily",
+    "supabase"
+  ],
   "author": "",
   "license": "ISC",
-  "type": "module",
   "dependencies": {
+    "@langchain/community": "^1.1.29",
     "@tailwindcss/vite": "^4.3.3",
     "@tavily/core": "^0.7.14",
     "dotenv": "^18.0.9",
     "groq-sdk": "^1.6.0",
+    "langchain": "^1.6.2",
     "nodemon": "^3.1.14",
+    "pdf-parse": "^2.4.5",
     "tailwindcss": "^4.3.3"
   }
 }

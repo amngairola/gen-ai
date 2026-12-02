@@ -3,6 +3,7 @@ export default function Sidebar({
   chatHistory = [],
   activeChatId,
   onSelectChat,
+  userName = "Local user",
 }) {
   return (
     <aside className="flex w-[260px] shrink-0 flex-col border-r border-white/10 bg-[#171717] p-3">
@@ -61,7 +62,7 @@ export default function Sidebar({
         </div>
 
         <div>
-          <p className="text-sm font-medium">User</p>
+          <p className="max-w-40 truncate text-sm font-medium">{userName}</p>
           <p className="text-xs text-gray-500">Pragya AI</p>
         </div>
       </div>

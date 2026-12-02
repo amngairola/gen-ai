@@ -3,6 +3,8 @@ import remarkGfm from "remark-gfm";
 
 export default function Message({ message }) {
   const isUser = message.role === "user";
+  const sources = message.sources || message.metadata?.sources || [];
+  const dateResolved = message.dateResolved || message.metadata?.dateResolved;
 
   return (
     <div className="w-full py-5">
@@ -16,9 +18,23 @@ export default function Message({ message }) {
         </div>
 
         <div className="min-w-0 flex-1 pt-1">
-          <p className="mb-2 text-sm font-semibold">
-            {isUser ? "You" : "Pragya"}
-          </p>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold">
+              {isUser ? "You" : "Pragya"}
+            </span>
+
+            {dateResolved && (
+              <span className="rounded-md bg-blue-900/40 px-2 py-0.5 text-xs font-medium text-blue-300 border border-blue-800/50">
+                Context: {dateResolved}
+              </span>
+            )}
+
+            {sources.length > 0 && (
+              <span className="rounded-md bg-emerald-900/40 px-2 py-0.5 text-xs font-medium text-emerald-300 border border-emerald-800/50">
+                Web Verified
+              </span>
+            )}
+          </div>
 
           <div className="text-[15px] leading-7 text-gray-200 break-words">
             {isUser ? (
@@ -30,7 +46,7 @@ export default function Message({ message }) {
                 prose-headings:font-semibold
                 prose-headings:text-white
                 prose-strong:text-white
-                prose-a:text-blue-400
+                prose-a:text-blue-400 hover:prose-a:underline
                 prose-code:text-emerald-300
                 prose-pre:bg-[#171717]
                 prose-pre:border prose-pre:border-gray-700
@@ -41,23 +57,65 @@ export default function Message({ message }) {
                 prose-table:text-sm
                 prose-li:my-1"
               >
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    a: (props) => {
+                      const anchorProps = { ...props };
+                      delete anchorProps.node;
+                      return (
+                        <a
+                          {...anchorProps}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-400 underline hover:text-blue-300 font-medium"
+                        />
+                      );
+                    },
+                  }}
+                >
                   {message.content || ""}
                 </ReactMarkdown>
               </div>
             )}
           </div>
 
+          {/* Sources Section */}
+          {!isUser && sources && sources.length > 0 && (
+            <div className="mt-4 rounded-xl border border-white/10 bg-[#1c1c1c] p-3">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-400">
+                Verified Sources
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {sources.map((s, idx) => (
+                  <a
+                    key={idx}
+                    href={s.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-blue-400 hover:bg-white/10 hover:text-blue-300 transition"
+                    title={s.title}
+                  >
+                    <span className="truncate max-w-[220px]">{s.title || s.url}</span>
+                    {s.publishedDate && (
+                      <span className="text-[10px] text-gray-500">
+                        ({s.publishedDate.slice(0, 10)})
+                      </span>
+                    )}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           {!isUser && (
             <div className="mt-4 flex gap-4 text-gray-400">
-              <button title="Copy" className="hover:text-white">
-                ▢
-              </button>
-              <button title="Good response" className="hover:text-white">
-                👍
-              </button>
-              <button title="Bad response" className="hover:text-white">
-                👎
+              <button
+                title="Copy response"
+                onClick={() => navigator.clipboard?.writeText(message.content)}
+                className="hover:text-white text-xs"
+              >
+                Copy
               </button>
             </div>
           )}
