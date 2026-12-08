@@ -3,15 +3,63 @@ import { supabaseService } from "../database/supabaseService.js";
 import { runPragyaAgent } from "../agents/orchestrator.js";
 import { conversationMemory } from "../memory/conversationMemory.js";
 import { logger } from "../utils/logger.js";
+import { extractQuestionFromImage } from "../rag/imageQuestionService.js";
 
 /**
  * Invoke Pragya Agent
  */
 export async function invokeAgent(req, res, next) {
   try {
-    const { query, conversationId, timeZone: bodyTz } = req.body;
-    const userId = req.user?.id || "default_user";
+    const {
+      query: incomingQuery,
+      conversationId,
+      timeZone: bodyTz,
+      studyContext = {},
+      questionImage,
+      imageMimeType,
+      clientHistory = [],
+    } = req.body;
+    const isEphemeral = Boolean(req.user?.isEphemeral || !req.user?.id);
+    const userId = req.user?.id || null;
     const timeZone = req.headers["x-timezone"] || bodyTz || "UTC";
+    const query = questionImage
+      ? `${incomingQuery?.trim() ? `${incomingQuery.trim()}\n\n` : ""}${await extractQuestionFromImage(questionImage, imageMimeType)}`
+      : incomingQuery.trim();
+
+    if (isEphemeral) {
+      logger.info("Processing ephemeral unauthenticated agent invocation", { timeZone });
+      const sanitizedHistory = Array.isArray(clientHistory)
+        ? clientHistory
+            .filter((m) => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string")
+            .slice(-10)
+            .map((m) => ({ role: m.role, content: m.content }))
+        : [];
+
+      const agentResult = await runPragyaAgent({
+        query: query.trim(),
+        conversationId: null,
+        history: sanitizedHistory,
+        userId: null,
+        timeZone,
+        studyContext,
+      });
+
+      if (!agentResult || !agentResult.response) {
+        throw new Error("Pragya agent returned an empty response.");
+      }
+
+      return res.status(200).json({
+        success: true,
+        conversationId: null,
+        ephemeral: true,
+        query: query.trim(),
+        response: agentResult.response,
+        intent: agentResult.intent,
+        sources: agentResult.sources || [],
+        dateResolved: agentResult.dateResolved || null,
+        studyContext,
+      });
+    }
 
     // 1. Resolve conversation ID
     const id = conversationId || randomUUID();
@@ -30,7 +78,7 @@ export async function invokeAgent(req, res, next) {
     );
 
     // 3. Retrieve recent messages for current conversation context
-    const history = await supabaseService.getRecentMessages(id, 20);
+    const history = await supabaseService.getRecentMessages(id, 20, userId);
 
     // 4. Save incoming user message
     const userMsg = await supabaseService.saveMessage({
@@ -61,6 +109,7 @@ export async function invokeAgent(req, res, next) {
       history,
       userId,
       timeZone,
+      studyContext,
     });
 
     if (!agentResult || !agentResult.response) {
@@ -77,6 +126,7 @@ export async function invokeAgent(req, res, next) {
         sources: agentResult.sources || [],
         intent: agentResult.intent,
         dateResolved: agentResult.dateResolved,
+        studyContext,
       },
     });
 
@@ -106,10 +156,12 @@ export async function invokeAgent(req, res, next) {
       intent: agentResult.intent,
       sources: agentResult.sources || [],
       dateResolved: agentResult.dateResolved || null,
+      studyContext,
     });
   } catch (error) {
     logger.error("Agent controller failure", { error });
-    return res.status(error.code === "SUPABASE_UNREACHABLE" ? 503 : 500).json({
+    const statusCode = error.statusCode || (error.code === "SUPABASE_UNREACHABLE" ? 503 : 500);
+    return res.status(statusCode).json({
       success: false,
       message: error.message || "Unable to process your request. Please try again.",
     });

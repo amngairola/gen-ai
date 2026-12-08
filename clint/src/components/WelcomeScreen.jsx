@@ -1,49 +1,166 @@
-const suggestions = [
+import { useMemo, useState } from "react";
+import {
+  ArrowUpRight,
+  ChevronDown,
+  FileText,
+  GitCompare,
+  Globe,
+  GraduationCap,
+  History,
+  Languages,
+  MessageCircle,
+  Sparkles,
+} from "lucide-react";
+
+const subjects10 = ["Hindi", "English", "Mathematics", "Science", "Social Science", "Sanskrit", "Other"];
+const subjects12 = ["Physics", "Chemistry", "Biology", "Mathematics", "English", "Hindi", "Accountancy", "Business Studies", "Economics", "History", "Geography", "Political Science", "Other"];
+
+const capabilitySuggestions = [
   {
-    title: "Write something",
-    description: "Draft an email or blog post",
-    prompt: "Help me write a professional email",
+    title: "Ask Anything",
+    description: "Ask questions and get AI-powered answers.",
+    prompt: "Explain how async/await works in JavaScript with a practical example.",
+    icon: MessageCircle,
   },
   {
-    title: "Learn something",
-    description: "Explain complex concepts simply",
-    prompt: "Explain React hooks with examples",
+    title: "Search the Web",
+    description: "Find current information using web research.",
+    prompt: "What are the latest Node.js LTS release highlights right now?",
+    icon: Globe,
   },
   {
-    title: "Code something",
-    description: "Debug or generate code",
-    prompt: "Build a React todo application",
+    title: "Explore Past Conversations",
+    description: "Retrieve information from previous discussions.",
+    prompt: "What did we discuss in our earlier conversations?",
+    icon: History,
   },
   {
-    title: "Brainstorm ideas",
-    description: "Explore creative possibilities",
-    prompt: "Give me some interesting SaaS startup ideas",
+    title: "Compare Information",
+    description: "Compare previously discussed information with current findings.",
+    prompt: "Check what we discussed earlier about Postgres hosting and tell me if any pricing changed today.",
+    icon: GitCompare,
+  },
+  {
+    title: "Ask Your Documents",
+    description: "Query indexed knowledge documents or upload a problem photo.",
+    prompt: "What key topics are covered in the indexed document?",
+    icon: FileText,
+  },
+  {
+    title: "Study with Pragya",
+    description: "Explore UBSE study materials and previous question papers.",
+    prompt: "Give me a previous-year question for my selected subject.",
+    icon: GraduationCap,
+    opensStudy: true,
   },
 ];
 
-export default function WelcomeScreen({ onSelect }) {
+export default function WelcomeScreen({ onSelect, boardContext, setBoardContext }) {
+  const [studyOpen, setStudyOpen] = useState(Boolean(boardContext.subject));
+  const subjects = useMemo(
+    () => (boardContext.classLevel === "10" ? subjects10 : subjects12),
+    [boardContext.classLevel]
+  );
+  const setField = (field, value) => setBoardContext((current) => ({ ...current, [field]: value }));
+
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-4">
-      <h1 className="mb-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-        What can I help with?
-      </h1>
+    <div className="welcome-scroll">
+      <section className="welcome-content">
+        <div className="welcome-eyebrow">
+          <span className="eyebrow-icon"><Sparkles size={15} /></span>
+          Conversational research, memory &amp; study assistant
+        </div>
+        <h1>What can I help you <span>explore?</span></h1>
+        <p className="welcome-subtitle">
+          Ask questions, search the web, revisit past conversations, or learn from your documents.
+        </p>
 
-      <p className="mb-10 text-sm text-gray-400">
-        Your AI assistant is ready to help.
-      </p>
+        <div className="capability-grid">
+          {capabilitySuggestions.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.title}
+                className="capability-card"
+                onClick={() => {
+                  if (item.opensStudy) setStudyOpen(true);
+                  onSelect(item.prompt);
+                }}
+              >
+                <div className="capability-head">
+                  <span className="capability-icon"><Icon size={15} /></span>
+                  <strong>{item.title}</strong>
+                  <ArrowUpRight size={14} className="capability-arrow" />
+                </div>
+                <p>{item.description}</p>
+              </button>
+            );
+          })}
+        </div>
 
-      <div className="grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2">
-        {suggestions.map((item) => (
+        <div className="study-drawer">
           <button
-            key={item.title}
-            onClick={() => onSelect(item.prompt)}
-            className="rounded-xl border border-white/10 p-4 text-left transition hover:border-white/30 hover:bg-white/5"
+            type="button"
+            className="study-toggle"
+            aria-expanded={studyOpen}
+            onClick={() => setStudyOpen((open) => !open)}
           >
-            <h3 className="mb-1 text-sm font-semibold">{item.title}</h3>
-            <p className="text-xs text-gray-400">{item.description}</p>
+            <span>
+              <GraduationCap size={14} />
+              UBSE Study Settings (Class {boardContext.classLevel}
+              {boardContext.subject ? ` · ${boardContext.subject}` : ""})
+            </span>
+            <ChevronDown size={14} className={studyOpen ? "rotated" : ""} />
           </button>
-        ))}
-      </div>
+
+          {studyOpen && (
+            <div className="study-settings">
+              <label className="setting-field">
+                <span>Class</span>
+                <select
+                  value={boardContext.classLevel}
+                  onChange={(event) => {
+                    setField("classLevel", event.target.value);
+                    setField("subject", "");
+                    setField("stream", "");
+                  }}
+                >
+                  <option value="10">Class 10</option>
+                  <option value="12">Class 12</option>
+                </select>
+              </label>
+              <label className="setting-field subject-setting">
+                <span>Subject</span>
+                <input
+                  list="ubse-subjects"
+                  value={boardContext.subject}
+                  onChange={(event) => setField("subject", event.target.value)}
+                  placeholder="Choose or type a subject"
+                />
+                <datalist id="ubse-subjects">
+                  {subjects.map((subject) => <option key={subject} value={subject} />)}
+                </datalist>
+              </label>
+              {boardContext.classLevel === "12" && (
+                <label className="setting-field">
+                  <span>Stream</span>
+                  <select value={boardContext.stream} onChange={(event) => setField("stream", event.target.value)}>
+                    <option value="">Any stream</option>
+                    <option>PCM</option><option>PCB</option><option>Arts</option>
+                    <option>Commerce</option><option>Agriculture</option><option>Vocational</option>
+                  </select>
+                </label>
+              )}
+              <label className="setting-field language-setting">
+                <span><Languages size={14} /> Answer in</span>
+                <select value={boardContext.language} onChange={(event) => setField("language", event.target.value)}>
+                  <option>Auto</option><option>English</option><option>हिन्दी</option>
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

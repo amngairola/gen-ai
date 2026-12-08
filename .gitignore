@@ -1,20 +1,30 @@
 # Environment variables
 .env
 .env.*
+.env.local
 !.env.example
-/.env
 
-# Node modules
+# Dependencies
 node_modules/
 
 # Logs
 *.log
+logs/
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# Build files
+# Build files & caches
 dist/
+dist-ssr/
 build/
+.vite/
+.cache/
+*.local
 
-# OS files
+# Locally downloaded UBSE papers are sourced data, not application artifacts
+server/data/ubse-papers/*.pdf
+
+# OS & editor files
 .DS_Store
 Thumbs.db

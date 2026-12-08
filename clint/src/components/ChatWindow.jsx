@@ -1,41 +1,30 @@
-import Message from "./Message";
-import WelcomeScreen from "./WelcomeScreen";
-import ChatInput from "./ChatInput";
+import { useEffect, useRef } from "react";
+import Message from "./Message.jsx";
+import WelcomeScreen from "./WelcomeScreen.jsx";
+import ChatInput from "./ChatInput.jsx";
 
-export default function ChatWindow({
-  messages,
-  onSend,
-  loading,
-  loadingHistory,
-}) {
+export default function ChatWindow({ messages, onSend, loading, loadingHistory, boardContext, setBoardContext }) {
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [messages, loading]);
+
   return (
-    <>
-      <div className="flex min-h-0 flex-1 flex-col">
-        {loadingHistory ? (
-          <div className="flex flex-1 items-center justify-center text-sm text-gray-400">
-            Loading conversation...
+    <div className="chat-stage">
+      {loadingHistory ? (
+        <div className="conversation-loading"><span className="loading-dot" /> Loading your conversation…</div>
+      ) : messages.length === 0 ? (
+        <WelcomeScreen onSelect={onSend} boardContext={boardContext} setBoardContext={setBoardContext} />
+      ) : (
+        <div className="message-scroll" ref={scrollRef}>
+          <div className="message-column">
+            {messages.map((message) => <Message key={message.id} message={message} />)}
+            {loading && <div className="assistant-thinking"><span /><span /><span /><em>Thinking through it</em></div>}
           </div>
-        ) : messages.length === 0 ? (
-          <WelcomeScreen onSelect={onSend} />
-        ) : (
-          <div className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-3xl py-6">
-              {messages.map((message) => (
-                <Message key={message.id} message={message} />
-              ))}
-
-              {loading && (
-                <div className="flex items-center gap-3 px-4 py-5 text-sm text-gray-400 animate-pulse">
-                  <div className="h-2 w-2 rounded-full bg-emerald-400"></div>
-                  <span>Pragya is searching and synthesizing answer...</span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        <ChatInput onSend={onSend} loading={loading || loadingHistory} />
-      </div>
-    </>
+        </div>
+      )}
+      <ChatInput onSend={onSend} loading={loading || loadingHistory} />
+    </div>
   );
 }

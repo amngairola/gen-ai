@@ -17,29 +17,26 @@ if (process.env.GEMINI_API_KEY) {
   });
 }
 
-const generateEmbedding = async (text, taskType) => {
+const generateEmbeddings = async (texts, taskType) => {
   if (!ai) {
     logger.warn("Gemini API key missing, generating mock zero-vector");
-    return new Array(768).fill(0);
+    return texts.map(() => new Array(768).fill(0));
   }
 
   const response = await ai.models.embedContent({
     model: "gemini-embedding-001",
-    contents: text,
+    contents: texts,
     config: {
       taskType,
       outputDimensionality: 768,
     },
   });
 
-  return response.embeddings[0].values;
+  return (response.embeddings || []).map((embedding) => embedding.values);
 };
 
 export const embeddings = {
-  embedDocuments: (texts) =>
-    Promise.all(
-      texts.map((text) => generateEmbedding(text, "RETRIEVAL_DOCUMENT"))
-    ),
+  embedDocuments: (texts) => generateEmbeddings(texts, "RETRIEVAL_DOCUMENT"),
 
-  embedQuery: (text) => generateEmbedding(text, "RETRIEVAL_QUERY"),
+  embedQuery: async (text) => (await generateEmbeddings([text], "RETRIEVAL_QUERY"))[0],
 };

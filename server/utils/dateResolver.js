@@ -112,11 +112,12 @@ export function resolveDateReference(query, options = {}) {
     }).formatToParts(now);
 
     const get = (type) => parts.find((p) => p.type === type)?.value;
+    const weekdayShort = (get("weekday") || "").toLowerCase().slice(0, 3);
     localNow = {
       year: parseInt(get("year"), 10),
       month: parseInt(get("month"), 10) - 1,
       day: parseInt(get("day"), 10),
-      weekday: now.getDay(), // 0 = Sunday
+      weekday: DAY_NAMES[weekdayShort] ?? now.getUTCDay(), // Strictly in target timeZone
     };
   } catch {
     localNow = {
@@ -127,9 +128,9 @@ export function resolveDateReference(query, options = {}) {
     };
   }
 
-  // 1. Explicit calendar date: "3 November", "November 3", "on 3rd Nov", "2026-11-03"
+  // 1. Explicit calendar date: "3 November", "3rd of November", "November 3", "on 3rd Nov", "2026-11-03"
   const monthDayMatch = lower.match(
-    /\b(?:on\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)|([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?)(?:\s+(\d{4}))?\b/
+    /\b(?:on\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)|([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?)(?:\s+(\d{4}))?\b/
   );
 
   if (monthDayMatch) {
@@ -174,13 +175,17 @@ export function resolveDateReference(query, options = {}) {
     const y = parseInt(isoMatch[1], 10);
     const m = parseInt(isoMatch[2], 10) - 1;
     const d = parseInt(isoMatch[3], 10);
-    const bounds = getUTCDayBounds(y, m, d, timeZone);
-    return {
-      resolved: true,
-      type: "exact_day",
-      label: `${y}-${isoMatch[2]}-${isoMatch[3]}`,
-      ...bounds,
-    };
+    const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    if (m >= 0 && m <= 11 && d >= 1 && d <= daysInMonth) {
+      const bounds = getUTCDayBounds(y, m, d, timeZone);
+      return {
+        resolved: true,
+        type: "exact_day",
+        label: `${y}-${isoMatch[2]}-${isoMatch[3]}`,
+        ...bounds,
+      };
+    }
+    return null;
   }
 
   // 3. Day of week resolution:
@@ -316,6 +321,18 @@ export function resolveDateReference(query, options = {}) {
       type: "exact_day",
       label: "Today",
       ...bounds,
+    };
+  }
+
+  // 9. Bare month reference without a day (e.g. "in November") -> flag ambiguity rather than guessing a day
+  const bareMonthMatch = lower.match(/\b(?:in|from|during)\s+(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sep|sept|october|oct|november|nov|december|dec)\b/);
+  if (bareMonthMatch) {
+    const monthToken = bareMonthMatch[1];
+    return {
+      resolved: false,
+      ambiguous: true,
+      label: monthToken.charAt(0).toUpperCase() + monthToken.slice(1),
+      clarification: `You mentioned ${monthToken} without an exact day. Could you specify which day in ${monthToken} you mean?`,
     };
   }
 

@@ -1,53 +1,92 @@
-export default function Header({ onToggleSidebar, user, authEnabled, onSignIn, onSignOut }) {
+import { useState } from "react";
+import { ChevronDown, Menu, Sparkles, UserRound, LogOut, BookOpen } from "lucide-react";
+
+export default function Header({
+  onToggleSidebar,
+  user,
+  userName,
+  isGuest,
+  authEnabled,
+  authBusy,
+  onUseAsGuest,
+  onSignIn,
+  onSignOut,
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const isSignedInAccount = Boolean(user && !user.is_anonymous);
   const profile = user?.user_metadata || {};
-  const displayName = profile.full_name || profile.name || user?.email?.split("@")[0] || "Local user";
-  const avatarUrl = profile.avatar_url || profile.picture;
+  const avatar = profile.avatar_url || profile.picture;
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
-      <div className="flex items-center gap-3">
-        <button
-          onClick={onToggleSidebar}
-          className="rounded-lg p-2 text-gray-400 hover:bg-white/10 hover:text-white"
-        >
-          ☰
+    <header className="topbar">
+      <div className="topbar-left">
+        <button className="icon-button mobile-menu" aria-label="Toggle sidebar" onClick={onToggleSidebar}>
+          <Menu size={19} />
         </button>
-
-        <span className="font-medium"> Pragya Chat</span>
-        <span className="rounded-md bg-white/10 px-2 py-1 text-xs text-gray-300">
-          Demo
-        </span>
+        <div className="mobile-brand"><span className="brand-mark small">P</span><span>Pragya</span></div>
+        <div className="mode-label"><BookOpen size={15} /><span>Pragya AI</span></div>
       </div>
 
-      <div className="flex items-center gap-3">
-        {authEnabled && user ? (
-          <>
-            <div className="flex items-center gap-2" title={user.email || displayName}>
-              {avatarUrl ? (
-                <img src={avatarUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
-              ) : (
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-purple-600 text-sm font-semibold">
-                  {displayName.slice(0, 1).toUpperCase()}
-                </span>
-              )}
-              <span className="max-w-36 truncate text-sm text-gray-200">{displayName}</span>
-            </div>
+      <div className="topbar-right">
+        <span className="language-note"><Sparkles size={14} /> Hindi + English</span>
+
+        {!isSignedInAccount && !isGuest ? (
+          <div className="auth-actions">
             <button
-              onClick={onSignOut}
-              className="rounded-lg px-3 py-2 text-sm text-gray-300 hover:bg-white/10"
+              className="guest-mode-button"
+              onClick={onUseAsGuest}
+              disabled={authBusy}
+              title="Start a private guest session on this browser"
             >
-              Sign out
+              {authBusy ? "Starting guest…" : "Use as Guest"}
             </button>
-          </>
-        ) : authEnabled ? (
-          <button
-            onClick={onSignIn}
-            className="rounded-lg bg-white px-3 py-2 text-sm font-medium text-black hover:bg-gray-200"
-          >
-            Sign in with Google
-          </button>
+            {authEnabled && (
+              <button
+                className="account-button google-login-button"
+                onClick={onSignIn}
+                title="Sign in with Google to sync and search your chat history"
+              >
+                <span className="avatar avatar-fallback"><UserRound size={15} /></span>
+                <span>Continue with Google</span>
+              </button>
+            )}
+          </div>
         ) : (
-          <span className="rounded-md bg-white/10 px-2 py-1 text-xs text-gray-300">Local mode</span>
+          <div className="account-menu-wrap">
+            <button
+              className={isGuest ? "account-button guest-button" : "account-button"}
+              onClick={() => setMenuOpen((open) => !open)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+            >
+              {avatar && isSignedInAccount ? (
+                <img className="avatar" src={avatar} alt="" />
+              ) : (
+                <span className="avatar avatar-fallback"><UserRound size={16} /></span>
+              )}
+              <span>{isGuest ? "Guest" : userName}</span>
+              <ChevronDown size={14} />
+            </button>
+            {menuOpen && (
+              <>
+                <button className="menu-dismiss" aria-label="Close account menu" onClick={() => setMenuOpen(false)} />
+                <div className="account-dropdown" role="menu">
+                  <div className="account-summary">
+                    <strong>{isGuest ? "Guest mode active" : userName}</strong>
+                    <span>{isGuest ? "Temporary session isolated to this browser." : user?.email}</span>
+                  </div>
+                  {isGuest && authEnabled && (
+                    <button role="menuitem" className="dropdown-action" onClick={() => { setMenuOpen(false); onSignIn(); }}>
+                      <UserRound size={16} /> Continue with Google
+                    </button>
+                  )}
+                  <button role="menuitem" className="dropdown-action" onClick={() => { setMenuOpen(false); onSignOut(); }}>
+                    <LogOut size={16} /> {isGuest ? "Exit Guest mode" : "Sign out"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         )}
       </div>
     </header>

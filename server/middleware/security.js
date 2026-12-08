@@ -46,20 +46,64 @@ setInterval(() => {
 }, 5 * 60 * 1000).unref();
 
 export function validateInvokeInput(req, res, next) {
-  const { query, conversationId } = req.body || {};
+  const { query, conversationId, studyContext, questionImage, imageMimeType, clientHistory } = req.body || {};
 
-  if (!query || typeof query !== "string" || !query.trim()) {
+  if ((!query || typeof query !== "string" || !query.trim()) && !questionImage) {
     return res.status(400).json({
       success: false,
-      message: "Query is required and must be a non-empty string.",
+      message: "Enter a question or attach an image.",
     });
   }
 
-  if (query.length > 8000) {
+  if (typeof query === "string" && query.length > 8000) {
     return res.status(400).json({
       success: false,
       message: "Query is too long (maximum 8,000 characters).",
     });
+  }
+
+  if (questionImage) {
+    if (typeof questionImage !== "string" || questionImage.length > 8_400_000) {
+      return res.status(413).json({ success: false, message: "Image must be 6 MB or smaller." });
+    }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(imageMimeType)) {
+      return res.status(400).json({ success: false, message: "Upload a JPG, PNG, or WebP image." });
+    }
+  }
+
+  if (studyContext !== undefined) {
+    if (!studyContext || typeof studyContext !== "object" || Array.isArray(studyContext)) {
+      return res.status(400).json({ success: false, message: "Invalid study context." });
+    }
+    if (studyContext.classLevel && !["10", "12"].includes(String(studyContext.classLevel))) {
+      return res.status(400).json({ success: false, message: "Class must be 10 or 12." });
+    }
+    if (studyContext.subject && (typeof studyContext.subject !== "string" || studyContext.subject.length > 100)) {
+      return res.status(400).json({ success: false, message: "Subject must be 100 characters or fewer." });
+    }
+    if (studyContext.stream && !["PCM", "PCB", "Arts", "Commerce", "Agriculture", "Vocational"].includes(studyContext.stream)) {
+      return res.status(400).json({ success: false, message: "Invalid Class 12 stream." });
+    }
+    if (studyContext.language && !["Auto", "English", "हिन्दी"].includes(studyContext.language)) {
+      return res.status(400).json({ success: false, message: "Choose Auto, English, or हिन्दी." });
+    }
+  }
+
+  if (clientHistory !== undefined) {
+    if (!Array.isArray(clientHistory) || clientHistory.length > 12) {
+      return res.status(400).json({ success: false, message: "Invalid conversation history payload." });
+    }
+    for (const item of clientHistory) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        !["user", "assistant"].includes(item.role) ||
+        typeof item.content !== "string" ||
+        item.content.length > 8000
+      ) {
+        return res.status(400).json({ success: false, message: "Invalid history entry format." });
+      }
+    }
   }
 
   if (conversationId) {

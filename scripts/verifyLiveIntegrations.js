@@ -14,7 +14,6 @@ import { embeddings } from "../server/rag/embeddingModel.js";
 import { executeWebSearch } from "../server/tools/tavilySearch.js";
 import { resolveDateReference } from "../server/utils/dateResolver.js";
 import { classifyIntent } from "../server/agents/orchestrator.js";
-import { buildComparisonPrompt } from "../server/services/comparisonService.js";
 import Groq from "groq-sdk";
 
 async function runLiveVerification() {

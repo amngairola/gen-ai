@@ -4,21 +4,16 @@ import {
   getConversations,
   getConversationMessages,
 } from "../controllers/agentController.js";
-import { authenticate } from "../middleware/auth.js";
+import { authenticate, authenticateInvoke } from "../middleware/auth.js";
 import { rateLimiter, validateInvokeInput } from "../middleware/security.js";
 
 const router = express.Router();
 
-// Apply auth to all routes in agent router
-router.use(authenticate);
+// Invoke Agent supports authenticated, guest, and unauthenticated ephemeral trial chats
+router.post("/invoke", authenticateInvoke, rateLimiter, validateInvokeInput, invokeAgent);
 
-// Invoke Agent with validation and rate limiting
-router.post("/invoke", rateLimiter, validateInvokeInput, invokeAgent);
-
-// Get conversations for current user
-router.get("/conversations", getConversations);
-
-// Get messages for a specific conversation
-router.get("/conversations/:conversationId/messages", getConversationMessages);
+// History routes strictly require authenticated / guest session
+router.get("/conversations", authenticate, getConversations);
+router.get("/conversations/:conversationId/messages", authenticate, getConversationMessages);
 
 export default router;

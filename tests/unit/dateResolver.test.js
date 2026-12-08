@@ -125,5 +125,44 @@ describe("Date and Time Intelligence", () => {
 
     const res2 = resolveDateReference("Tell me something general");
     assert.equal(res2, null);
+
+    const res3 = resolveDateReference("What happened on 2026-02-30?");
+    assert.equal(res3, null);
+  });
+
+  it("should resolve weekday relative to target timezone near midnight UTC (IST vs UTC day difference)", () => {
+    // 2026-11-16T20:00:00Z is Tuesday 2026-11-17 01:30 AM in Asia/Kolkata (weekday = Tuesday)
+    // but Monday 2026-11-16 in UTC. Asking "last Tuesday" in IST must go back 7 days to Nov 10.
+    const lateUtcTuesdayIst = new Date("2026-11-16T20:00:00.000Z");
+    const res = resolveDateReference("Last Tuesday I asked about Postgres", {
+      timeZone: "Asia/Kolkata",
+      now: lateUtcTuesdayIst,
+    });
+
+    assert.ok(res);
+    assert.equal(res.displayDate, "2026-11-10");
+    assert.equal(res.startISO, "2026-11-09T18:30:00.000Z");
+    assert.equal(res.endISO, "2026-11-10T18:29:59.999Z");
+  });
+
+  it("should resolve '3rd of November' phrasing", () => {
+    const res = resolveDateReference("What did I ask on 3rd of November?", {
+      timeZone: "UTC",
+      now: fixedNow,
+    });
+    assert.ok(res);
+    assert.equal(res.resolved, true);
+    assert.equal(res.displayDate, "2026-11-03");
+  });
+
+  it("should flag bare month references as ambiguous instead of guessing a day", () => {
+    const res = resolveDateReference("What did we discuss in November?", {
+      timeZone: "UTC",
+      now: fixedNow,
+    });
+    assert.ok(res);
+    assert.equal(res.resolved, false);
+    assert.equal(res.ambiguous, true);
+    assert.ok(res.clarification.includes("november"));
   });
 });

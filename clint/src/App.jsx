@@ -1,243 +1,311 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 
 import Sidebar from "./components/Sidebar.jsx";
 import ChatWindow from "./components/ChatWindow.jsx";
 import Header from "./components/Header.jsx";
-
 import {
   invokeAgent,
   getConversations,
   getConversationMessages,
 } from "./agentService.js";
-import { authClient, authConfigured, authConfigurationIncomplete } from "./authClient.js";
-
+import { authClient, authConfigured } from "./authClient.js";
 import "./App.css";
+
+const DEFAULT_BOARD = {
+  classLevel: "10",
+  subject: "",
+  stream: "",
+  language: "Auto",
+};
+
+function cleanOAuthParamsFromUrl() {
+  if (typeof window === "undefined") return;
+  const hasAuthHash = /access_token=|refresh_token=|error_description=/.test(window.location.hash || "");
+  const hasAuthCode = new URLSearchParams(window.location.search).has("code");
+  if (hasAuthHash || hasAuthCode) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+}
 
 export default function App() {
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
-
   const [conversationId, setConversationId] = useState(null);
-
   const [loading, setLoading] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 900);
   const [session, setSession] = useState(null);
-  const [authReady, setAuthReady] = useState(!authConfigured);
+  const [localGuestMode, setLocalGuestMode] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [historyError, setHistoryError] = useState("");
+  const [boardContext, setBoardContext] = useState(DEFAULT_BOARD);
+  const lastFetchedSessionKeyRef = useRef(null);
+
   const accessToken = session?.access_token || null;
   const user = session?.user || null;
+  const isGuest = Boolean(user?.is_anonymous) || (!user && localGuestMode);
+  const isAuthenticatedUser = Boolean(user && !user.is_anonymous);
   const profile = user?.user_metadata || {};
-  const userName = profile.full_name || profile.name || user?.email?.split("@")[0] || "Local user";
+  const userName = isGuest
+    ? "Guest"
+    : isAuthenticatedUser
+      ? profile.full_name || profile.name || user?.email?.split("@")[0] || "User"
+      : "Visitor";
 
+  // Single auth listener: restores existing session (guest or Google) without blocking UI or forcing login
   useEffect(() => {
     if (!authClient) return undefined;
 
     let active = true;
-    const { data: { subscription } } = authClient.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: { subscription } } = authClient.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
-      setAuthReady(true);
+      if (nextSession?.user) {
+        setLocalGuestMode(false);
+      }
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        cleanOAuthParamsFromUrl();
+      }
       setAuthError("");
     });
 
-    authClient.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      if (error) setAuthError(error.message);
-      setSession(data.session);
-      setAuthReady(true);
-    }).catch((error) => {
-      if (!active) return;
-      setAuthError(error.message || "Unable to restore your sign-in session.");
-      setAuthReady(true);
-    });
+    const restoreExistingSession = async () => {
+      try {
+        const { data, error } = await authClient.auth.getSession();
+        if (error) throw error;
+        if (!active) return;
+        if (data.session) {
+          setSession(data.session);
+          cleanOAuthParamsFromUrl();
+        }
+      } catch (error) {
+        if (!active) return;
+        setAuthError(error.message || "Unable to restore session.");
+      }
+    };
 
+    restoreExistingSession();
     return () => {
       active = false;
       subscription.unsubscribe();
     };
   }, []);
 
-  // Load conversations from database
-  const loadConversations = useCallback(async () => {
+  const loadConversations = useCallback(async ({ force = false } = {}) => {
+    // Unauthenticated users never trigger history API calls
+    if (!accessToken || !user) {
+      setConversations([]);
+      setHistoryError("");
+      lastFetchedSessionKeyRef.current = null;
+      return;
+    }
+
+    const sessionKey = `${user.id}:${accessToken.slice(-12)}`;
+    if (!force && lastFetchedSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    lastFetchedSessionKeyRef.current = sessionKey;
+
     try {
       setHistoryError("");
       const result = await getConversations(accessToken);
       setConversations(result.conversations || []);
     } catch (error) {
-      console.error("Failed to load conversations:", error);
+      // Allow retry on failure
+      lastFetchedSessionKeyRef.current = null;
       setHistoryError(error.message || "Unable to load saved chats.");
     }
-  }, [accessToken]);
+  }, [accessToken, user]);
 
-  // Load only the signed-in user's history (or the local development user's history).
   useEffect(() => {
-    if (!authReady) return;
-    if (authConfigured && !accessToken) {
-      setConversations([]);
+    loadConversations();
+  }, [loadConversations]);
+
+  const useAsGuest = async () => {
+    if (authBusy) return;
+    setAuthError("");
+    setHistoryError("");
+
+    if (!authClient) {
+      setLocalGuestMode(true);
       return;
     }
-    loadConversations();
-  }, [authReady, accessToken, loadConversations]);
+
+    if (session?.user?.is_anonymous) return;
+
+    setAuthBusy(true);
+    try {
+      const { data, error } = await authClient.auth.signInAnonymously();
+      if (error) throw error;
+      setSession(data.session);
+      setLocalGuestMode(false);
+    } catch (error) {
+      setAuthError(
+        error.message || "Guest access could not start. Enable Anonymous Sign-Ins in Supabase Auth."
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   const signIn = async () => {
-    if (!authClient) return;
+    if (!authClient) {
+      setAuthError("Google sign-in is not configured for this deployment.");
+      return;
+    }
+
     setAuthError("");
-    const { error } = await authClient.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: window.location.origin },
-    });
-    if (error) setAuthError(error.message);
+    const options = { redirectTo: window.location.origin };
+    const result = session?.user?.is_anonymous
+      ? await authClient.auth.linkIdentity({ provider: "google", options })
+      : await authClient.auth.signInWithOAuth({ provider: "google", options });
+
+    if (result.error) setAuthError(result.error.message);
   };
 
   const signOut = async () => {
-    if (!authClient) return;
-    const { error } = await authClient.auth.signOut();
-    if (error) setAuthError(error.message);
-    else {
-      setMessages([]);
-      setConversationId(null);
+    setAuthError("");
+    setHistoryError("");
+    lastFetchedSessionKeyRef.current = null;
+
+    if (authClient && session) {
+      const { error } = await authClient.auth.signOut();
+      if (error) {
+        setAuthError(error.message);
+        return;
+      }
     }
+
+    setSession(null);
+    setLocalGuestMode(false);
+    setMessages([]);
+    setConversations([]);
+    setConversationId(null);
   };
 
-  // Select and load an existing conversation
   const selectConversation = async (id) => {
-    if (loading || loadingHistory) return;
-    if (id === conversationId) return;
-
+    if (loading || loadingHistory || id === conversationId || !accessToken) return;
     setLoadingHistory(true);
-
+    setHistoryError("");
     try {
       const result = await getConversationMessages(id, accessToken);
       setConversationId(id);
       setMessages(result.messages || []);
+      const lastStudyContext = [...(result.messages || [])].reverse()
+        .find((message) => message.metadata?.studyContext)?.metadata?.studyContext;
+      if (lastStudyContext) setBoardContext({ ...DEFAULT_BOARD, ...lastStudyContext });
     } catch (error) {
-      console.error("Failed to load chat:", error);
+      setHistoryError(error.message || "Unable to load this conversation.");
     } finally {
       setLoadingHistory(false);
     }
   };
 
-  // Send message to Pragya
-  const sendMessage = async (text) => {
-    const query = text?.trim();
+  const sendMessage = async (text, attachment = null) => {
+    const query = text?.trim() || "";
+    if ((!query && !attachment) || loading || loadingHistory) return;
 
-    if (!query || loading || loadingHistory) return;
+    const visibleText = query || "Please solve the question in this image.";
+    const clientHistorySnapshot = !accessToken
+      ? messages
+          .filter((m) => (m.role === "user" || m.role === "assistant") && !m.error && typeof m.content === "string")
+          .slice(-10)
+          .map((m) => ({ role: m.role, content: m.content }))
+      : [];
 
     const userMessage = {
       id: crypto.randomUUID(),
       role: "user",
-      content: query,
+      content: visibleText,
+      image: attachment?.preview || null,
+      boardContext,
     };
-
     setMessages((prev) => [...prev, userMessage]);
     setLoading(true);
 
     try {
-      const result = await invokeAgent(query, conversationId, accessToken);
+      const result = await invokeAgent(
+        query || visibleText,
+        conversationId,
+        accessToken,
+        {
+          ...boardContext,
+          image: attachment?.base64 || null,
+          imageMimeType: attachment?.mimeType || null,
+        },
+        clientHistorySnapshot
+      );
+      if (!result.success) throw new Error(result.message || "Agent request failed");
 
-      if (!result.success) {
-        throw new Error(result.message || "Agent request failed");
+      if (result.conversationId) {
+        setConversationId(result.conversationId);
       }
-
-      // Save conversation ID for subsequent messages
-      setConversationId(result.conversationId);
-
-      const assistantMessage = {
+      setMessages((prev) => [...prev, {
         id: crypto.randomUUID(),
         role: "assistant",
         content: result.response || "No response received.",
         sources: result.sources || [],
         intent: result.intent,
         dateResolved: result.dateResolved,
-      };
+        boardContext,
+      }]);
 
-      setMessages((prev) => [...prev, assistantMessage]);
-
-      // Refresh Sidebar history
-      await loadConversations();
+      if (accessToken && !result.ephemeral) {
+        await loadConversations({ force: true });
+      }
     } catch (error) {
-      console.error("Chat error:", error);
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: `Error: ${error.message}`,
-        },
-      ]);
+      setMessages((prev) => [...prev, {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: `I couldn't complete that request: ${error.message}`,
+        error: true,
+      }]);
     } finally {
       setLoading(false);
     }
   };
 
-  // Start a fresh conversation
   const newChat = () => {
     if (loading || loadingHistory) return;
-
     setMessages([]);
     setConversationId(null);
+    setHistoryError("");
   };
 
-  if (authConfigured && !authReady) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-[#212121] text-sm text-gray-300">
-        Restoring your sign-in session…
-      </div>
-    );
-  }
-
-  if (authConfigured && !session) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-[#212121] px-4 text-white">
-        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#171717] p-8 text-center shadow-xl">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-white text-2xl font-bold text-black">P</div>
-          <h1 className="text-xl font-semibold">Sign in to Pragya AI</h1>
-          <p className="mt-2 text-sm text-gray-400">Use your Google account to access your saved conversations.</p>
-          {authError && <p role="alert" className="mt-4 rounded-lg bg-red-950/60 p-3 text-sm text-red-200">{authError}</p>}
-          <button onClick={signIn} className="mt-6 w-full rounded-lg bg-white px-4 py-3 text-sm font-semibold text-black hover:bg-gray-200">
-            Continue with Google
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex h-screen overflow-hidden bg-[#212121] text-white">
-      {sidebarOpen && (
-        <Sidebar
-          onNewChat={newChat}
-          chatHistory={conversations}
-          activeChatId={conversationId}
-          onSelectChat={selectConversation}
-          userName={userName}
-        />
-      )}
-
-      <main className="flex min-w-0 flex-1 flex-col">
+    <div className="app-shell">
+      {sidebarOpen && <button aria-label="Close menu" className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />}
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        onNewChat={newChat}
+        chatHistory={conversations}
+        activeChatId={conversationId}
+        onSelectChat={selectConversation}
+        userName={userName}
+        isGuest={isGuest}
+        isAuthenticated={isAuthenticatedUser}
+        onSignIn={signIn}
+      />
+      <main className="main-panel">
         <Header
-          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+          onToggleSidebar={() => setSidebarOpen((open) => !open)}
           user={user}
+          userName={userName}
+          isGuest={isGuest}
           authEnabled={authConfigured}
+          authBusy={authBusy}
+          onUseAsGuest={useAsGuest}
           onSignIn={signIn}
           onSignOut={signOut}
         />
-        {!authConfigured && (
-          <div className="border-b border-white/10 bg-white/5 px-4 py-2 text-xs text-gray-400">
-            Google sign-in is not configured. Local development identity is active; add both VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable Google accounts.
-          </div>
-        )}
-        {authConfigurationIncomplete && (
-          <div role="alert" className="border-b border-red-700/50 bg-red-950/50 px-4 py-2 text-sm text-red-200">
-            Configure both VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable sign-in.
-          </div>
-        )}
-        {historyError && (
-          <div role="alert" className="border-b border-amber-700/50 bg-amber-950/50 px-4 py-2 text-sm text-amber-200">
-            Saved chats are unavailable: {historyError}
+        {(authError || historyError) && (
+          <div className="status-strip" role="status">
+            <span>{authError || `Saved chats are unavailable: ${historyError}`}</span>
+            {historyError && accessToken && (
+              <button onClick={() => loadConversations({ force: true })}>Retry</button>
+            )}
           </div>
         )}
         <ChatWindow
@@ -245,6 +313,8 @@ export default function App() {
           loading={loading}
           loadingHistory={loadingHistory}
           onSend={sendMessage}
+          boardContext={boardContext}
+          setBoardContext={setBoardContext}
         />
       </main>
     </div>

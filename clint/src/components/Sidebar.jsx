@@ -1,69 +1,75 @@
+import { BookOpen, GraduationCap, MessageSquareText, Plus, X } from "lucide-react";
+
 export default function Sidebar({
+  open,
+  onClose,
   onNewChat,
   chatHistory = [],
   activeChatId,
   onSelectChat,
-  userName = "Local user",
+  userName = "Visitor",
+  isGuest,
+  isAuthenticated,
+  onSignIn,
 }) {
   return (
-    <aside className="flex w-[260px] shrink-0 flex-col border-r border-white/10 bg-[#171717] p-3">
-      {/* Logo */}
-      <div className="mb-8 flex items-center gap-3 px-2 pt-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-xl font-bold text-black">
-          P
-        </div>
-
-        <span className="text-lg font-semibold">Pragya</span>
+    <aside className={`sidebar ${open ? "sidebar-open" : "sidebar-closed"}`}>
+      <div className="sidebar-brand-row">
+        <a href="/" className="sidebar-brand" aria-label="Pragya home">
+          <span className="brand-mark">P</span>
+          <span className="brand-name">Pragya</span>
+        </a>
+        <button className="icon-button sidebar-close" aria-label="Close sidebar" onClick={onClose}><X size={18} /></button>
       </div>
 
-      {/* New Chat */}
-      <button
-        onClick={onNewChat}
-        className="flex items-center gap-3 rounded-lg border border-white/20 px-3 py-3 text-sm hover:bg-white/10"
-      >
-        <span className="text-xl">+</span>
-        New chat
+      <button className="new-chat-button" onClick={() => { onNewChat(); onClose(); }}>
+        <Plus size={18} strokeWidth={2.2} />
+        <span>New chat</span>
+        <span className="shortcut">⌘ K</span>
       </button>
 
-      {/* Chat History */}
-      <div className="mt-8 flex-1 overflow-y-auto">
-        <p className="mb-3 px-2 text-xs font-semibold text-gray-500">
-          YOUR CHATS
-        </p>
-
+      <div className="sidebar-section-label"><span>Recent</span></div>
+      <nav className="chat-list" aria-label="Recent conversations">
         {chatHistory.length === 0 ? (
-          <p className="px-2 py-3 text-xs text-gray-500">
-            No previous conversations
-          </p>
-        ) : (
-          <div className="space-y-1">
-            {chatHistory.map((chat) => (
-              <button
-                key={chat.id}
-                onClick={() => onSelectChat(chat.id)}
-                className={`w-full truncate rounded-lg px-3 py-3 text-left text-sm transition ${
-                  activeChatId === chat.id
-                    ? "bg-white/10 text-white"
-                    : "text-gray-400 hover:bg-white/5 hover:text-white"
-                }`}
-                title={chat.title}
-              >
-                {chat.title}
-              </button>
-            ))}
+          <div className="empty-history">
+            <MessageSquareText size={17} />
+            <span>
+              {isAuthenticated
+                ? "Your chats will appear here"
+                : isGuest
+                  ? "Guest chats appear here"
+                  : "Sign in or use Guest mode to save chats"}
+            </span>
           </div>
-        )}
-      </div>
+        ) : chatHistory.map((chat) => (
+          <button
+            key={chat.id}
+            onClick={() => { onSelectChat(chat.id); onClose(); }}
+            className={`chat-history-item ${activeChatId === chat.id ? "active" : ""}`}
+            title={chat.title}
+          >
+            <MessageSquareText size={16} />
+            <span>{chat.title || "Untitled chat"}</span>
+          </button>
+        ))}
+      </nav>
 
-      {/* Profile */}
-      <div className="flex items-center gap-3 border-t border-white/10 px-2 pt-4">
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-purple-600 font-semibold">
-          A
+      <div className="sidebar-bottom">
+        <div className="study-card">
+          <div className="study-card-icon"><GraduationCap size={17} /></div>
+          <div><strong>Research & Board Prep</strong><span>Web search, memory & UBSE papers.</span></div>
         </div>
-
-        <div>
-          <p className="max-w-40 truncate text-sm font-medium">{userName}</p>
-          <p className="text-xs text-gray-500">Pragya AI</p>
+        <div className="sidebar-profile">
+          <div className="profile-avatar">{userName.slice(0, 1).toUpperCase()}</div>
+          <div className="profile-copy">
+            <strong>{userName}</strong>
+            <span>{isAuthenticated ? "Signed in" : isGuest ? "Guest session" : "Trial mode"}</span>
+          </div>
+          {!isAuthenticated && (
+            <button className="profile-signin" onClick={onSignIn} title="Sign in with Google">
+              <BookOpen size={15} />
+            </button>
+          )}
         </div>
       </div>
     </aside>

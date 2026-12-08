@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:2000";
+const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:2000").replace(/\/+$/, "");
 
 const request = async (endpoint, options = {}, accessToken = null) => {
   const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -6,7 +6,9 @@ const request = async (endpoint, options = {}, accessToken = null) => {
     "Content-Type": "application/json",
     Accept: "application/json",
     "x-timezone": userTimezone,
-    ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    ...(accessToken
+      ? { Authorization: `Bearer ${accessToken}` }
+      : { "x-auth-mode": "ephemeral" }),
     ...(options.headers || {}),
   };
 
@@ -39,26 +41,43 @@ const request = async (endpoint, options = {}, accessToken = null) => {
   return data;
 };
 
-// Send message to Pragya
-export const invokeAgent = async (query, conversationId = null, accessToken = null) => {
+// Send message to Pragya (persisted when accessToken is present, ephemeral otherwise)
+export const invokeAgent = async (
+  query,
+  conversationId = null,
+  accessToken = null,
+  studyContext = {},
+  clientHistory = []
+) => {
   const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const { image, imageMimeType, ...studyProfile } = studyContext;
   return request("/api/agent/invoke", {
     method: "POST",
     body: JSON.stringify({
       query,
-      conversationId,
+      conversationId: accessToken ? conversationId : null,
       timeZone: userTimezone,
+      studyContext: studyProfile,
+      questionImage: image || undefined,
+      imageMimeType: imageMimeType || undefined,
+      clientHistory: !accessToken ? clientHistory : undefined,
     }),
   }, accessToken);
 };
 
-// Fetch all previous conversations
-export const getConversations = async (accessToken = null) => {
+// Fetch all previous conversations (requires authenticated/guest session token)
+export const getConversations = async (accessToken) => {
+  if (!accessToken) {
+    throw new Error("Authentication is required to load conversation history.");
+  }
   return request("/api/agent/conversations", {}, accessToken);
 };
 
-// Fetch messages of selected conversation
-export const getConversationMessages = async (conversationId, accessToken = null) => {
+// Fetch messages of selected conversation (requires authenticated/guest session token)
+export const getConversationMessages = async (conversationId, accessToken) => {
+  if (!accessToken) {
+    throw new Error("Authentication is required to load conversation messages.");
+  }
   return request(
     `/api/agent/conversations/${encodeURIComponent(conversationId)}/messages`,
     {},

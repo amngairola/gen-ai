@@ -1,126 +1,84 @@
+import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Check, Copy, ExternalLink, Globe, GraduationCap, History } from "lucide-react";
 
 export default function Message({ message }) {
+  const [copied, setCopied] = useState(false);
   const isUser = message.role === "user";
   const sources = message.sources || message.metadata?.sources || [];
+  const context = message.boardContext || message.metadata?.studyContext;
   const dateResolved = message.dateResolved || message.metadata?.dateResolved;
+  const intent = message.intent || message.metadata?.intent;
+  const hasWebSources = sources.some((s) => !s.sourceType && s.url && !s.url.startsWith("#"));
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content || "");
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch { /* Clipboard access may be unavailable in non-secure contexts. */ }
+  };
 
   return (
-    <div className="w-full py-5">
-      <div className="mx-auto flex max-w-3xl gap-4 px-4">
-        <div
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
-            isUser ? "bg-purple-600" : "bg-emerald-600"
-          }`}
-        >
-          {isUser ? "A" : "P"}
-        </div>
-
-        <div className="min-w-0 flex-1 pt-1">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold">
-              {isUser ? "You" : "Pragya"}
-            </span>
-
-            {dateResolved && (
-              <span className="rounded-md bg-blue-900/40 px-2 py-0.5 text-xs font-medium text-blue-300 border border-blue-800/50">
-                Context: {dateResolved}
+    <article className={`message-row ${isUser ? "message-user" : "message-assistant"}`}>
+      {!isUser && <div className="assistant-mark">P</div>}
+      <div className="message-body">
+        {(context || dateResolved || hasWebSources) && (
+          <div className="message-context">
+            {context && (
+              <>
+                <GraduationCap size={13} />
+                <span>
+                  Class {context.classLevel}
+                  {context.subject ? ` · ${context.subject}` : ""}
+                  {context.language && context.language !== "Auto" ? ` · ${context.language}` : ""}
+                </span>
+              </>
+            )}
+            {!isUser && dateResolved && (
+              <span className="source-badge" style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                <History size={11} /> History: {dateResolved}
               </span>
             )}
-
+            {!isUser && (hasWebSources || intent === "CURRENT_INFO") && sources.length > 0 && (
+              <span className="source-badge" style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                <Globe size={11} /> Web verified
+              </span>
+            )}
+          </div>
+        )}
+        {isUser ? (
+          <div className="user-bubble">
+            {message.image && <img className="question-image" src={message.image} alt="Uploaded question" />}
+            {message.content}
+          </div>
+        ) : (
+          <div className={`assistant-answer ${message.error ? "answer-error" : ""}`}>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: (props) => <a href={props.href} target="_blank" rel="noopener noreferrer">{props.children}</a>,
+              }}
+            >
+              {message.content || ""}
+            </ReactMarkdown>
             {sources.length > 0 && (
-              <span className="rounded-md bg-emerald-900/40 px-2 py-0.5 text-xs font-medium text-emerald-300 border border-emerald-800/50">
-                Web Verified
-              </span>
-            )}
-          </div>
-
-          <div className="text-[15px] leading-7 text-gray-200 break-words">
-            {isUser ? (
-              <div className="whitespace-pre-wrap">{message.content}</div>
-            ) : (
-              <div
-                className="prose prose-invert max-w-none
-                prose-p:my-3
-                prose-headings:font-semibold
-                prose-headings:text-white
-                prose-strong:text-white
-                prose-a:text-blue-400 hover:prose-a:underline
-                prose-code:text-emerald-300
-                prose-pre:bg-[#171717]
-                prose-pre:border prose-pre:border-gray-700
-                prose-th:border prose-th:border-gray-600
-                prose-td:border prose-td:border-gray-700
-                prose-th:px-3 prose-th:py-2
-                prose-td:px-3 prose-td:py-2
-                prose-table:text-sm
-                prose-li:my-1"
-              >
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={{
-                    a: (props) => {
-                      const anchorProps = { ...props };
-                      delete anchorProps.node;
-                      return (
-                        <a
-                          {...anchorProps}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-blue-400 underline hover:text-blue-300 font-medium"
-                        />
-                      );
-                    },
-                  }}
-                >
-                  {message.content || ""}
-                </ReactMarkdown>
-              </div>
-            )}
-          </div>
-
-          {/* Sources Section */}
-          {!isUser && sources && sources.length > 0 && (
-            <div className="mt-4 rounded-xl border border-white/10 bg-[#1c1c1c] p-3">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-400">
-                Verified Sources
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {sources.map((s, idx) => (
-                  <a
-                    key={idx}
-                    href={s.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-blue-400 hover:bg-white/10 hover:text-blue-300 transition"
-                    title={s.title}
-                  >
-                    <span className="truncate max-w-[220px]">{s.title || s.url}</span>
-                    {s.publishedDate && (
-                      <span className="text-[10px] text-gray-500">
-                        ({s.publishedDate.slice(0, 10)})
-                      </span>
-                    )}
+              <div className="source-list">
+                <span className="source-heading">Sources</span>
+                {sources.map((source, index) => (
+                  <a key={`${source.url}-${index}`} href={source.url} target="_blank" rel="noopener noreferrer" className="source-link">
+                    <span>{source.title || source.subject || source.url}</span>
+                    {source.sourceType && <small className="source-badge">{source.sourceType === "official" ? "UBSE official" : source.verifiedAgainstUbse ? "Mirror · checked" : "Mirror · unverified"}</small>}
+                    {!source.sourceType && source.publishedDate && <small className="source-badge">{String(source.publishedDate).slice(0, 10)}</small>}
+                    <ExternalLink size={13} />
                   </a>
                 ))}
               </div>
-            </div>
-          )}
-
-          {!isUser && (
-            <div className="mt-4 flex gap-4 text-gray-400">
-              <button
-                title="Copy response"
-                onClick={() => navigator.clipboard?.writeText(message.content)}
-                className="hover:text-white text-xs"
-              >
-                Copy
-              </button>
-            </div>
-          )}
-        </div>
+            )}
+            <button className="copy-answer" onClick={copy} title="Copy answer">{copied ? <Check size={14} /> : <Copy size={14} />}<span>{copied ? "Copied" : "Copy"}</span></button>
+          </div>
+        )}
       </div>
-    </div>
+    </article>
   );
 }

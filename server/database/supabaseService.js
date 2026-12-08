@@ -1,7 +1,8 @@
 import supabase from "../config/supabase.js";
 import { logger } from "../utils/logger.js";
 
-// Cache flag for whether user_id column is active in PostgreSQL
+// Cache flag once user_id column is confirmed active in PostgreSQL.
+// When false, re-check on future requests so applying the migration takes effect without restart.
 let hasUserIdColumn = null;
 
 function normalizeSupabaseError(error) {
@@ -17,24 +18,24 @@ function normalizeSupabaseError(error) {
 }
 
 async function checkUserIdColumnSupport() {
-  if (hasUserIdColumn !== null) return hasUserIdColumn;
+  if (hasUserIdColumn === true) return true;
   try {
     const { error } = await supabase.from("conversations").select("user_id").limit(1);
     if (!error) {
       hasUserIdColumn = true;
+      return true;
     } else if (
       error.code === "42703" ||
       error.code === "PGRST204" ||
       /user_id.*(does not exist|could not find)|column .*user_id/i.test(error.message || "")
     ) {
-      hasUserIdColumn = false;
+      return false;
     } else {
       throw normalizeSupabaseError(error);
     }
   } catch (error) {
     throw normalizeSupabaseError(error);
   }
-  return hasUserIdColumn;
 }
 
 export const supabaseService = {
@@ -48,17 +49,22 @@ export const supabaseService = {
       throw new Error("The Supabase conversations table is missing user_id. Apply the repository migration before using Google accounts.");
     }
 
-    // Security Gate: If DB lacks user_id column and request is from non-default user,
-    // prevent cross-tenant collision
-    let query = supabase.from("conversations").select("*").eq("id", id);
-    if (supportsUser) {
-      query = query.eq("user_id", userId);
-    }
+    // Check by conversation id first so cross-tenant ID collisions return 403 instead of a 500 PK conflict
+    const selectCols = supportsUser ? "id, title, user_id, created_at, updated_at" : "*";
+    const { data: existing, error: findError } = await supabase
+      .from("conversations")
+      .select(selectCols)
+      .eq("id", id)
+      .maybeSingle();
 
-    const { data: existing, error: findError } = await query.maybeSingle();
-    if (findError) throw findError;
+    if (findError) throw normalizeSupabaseError(findError);
 
     if (existing) {
+      if (supportsUser && existing.user_id && existing.user_id !== userId) {
+        const err = new Error("Conversation not found or access denied.");
+        err.statusCode = 403;
+        throw err;
+      }
       return existing;
     }
 
@@ -76,22 +82,33 @@ export const supabaseService = {
       .select()
       .single();
 
-    if (createError) throw createError;
+    if (createError) throw normalizeSupabaseError(createError);
     return created;
   },
 
   /**
    * Get recent messages for a specific conversation.
    */
-  async getRecentMessages(conversationId, limit = 20) {
-    const { data, error } = await supabase
+  async getRecentMessages(conversationId, limit = 20, userId = "default_user") {
+    const supportsUser = await checkUserIdColumnSupport();
+    if (!supportsUser && userId !== "default_user") {
+      return [];
+    }
+
+    let query = supabase
       .from("messages")
       .select("id, role, content, created_at")
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: false })
       .limit(limit);
 
-    if (error) throw error;
+    if (supportsUser) {
+      query = query.eq("user_id", userId);
+    }
+
+    const { data, error } = await query;
+
+    if (error) throw normalizeSupabaseError(error);
     return (data || []).reverse();
   },
 
@@ -143,16 +160,27 @@ export const supabaseService = {
   },
 
   /**
-   * Update message metadata (e.g. embedding status, search sources).
+   * Merge message metadata (e.g. embedding status) without overwriting existing keys like sources/studyContext.
    */
-  async updateMessageMetadata(messageId, metadata = {}) {
+  async updateMessageMetadata(messageId, metadataPatch = {}) {
     const supportsUser = await checkUserIdColumnSupport();
     if (!supportsUser) return;
 
     try {
+      const { data: existing } = await supabase
+        .from("messages")
+        .select("metadata")
+        .eq("id", messageId)
+        .maybeSingle();
+
+      const mergedMetadata = {
+        ...(existing?.metadata && typeof existing.metadata === "object" ? existing.metadata : {}),
+        ...metadataPatch,
+      };
+
       await supabase
         .from("messages")
-        .update({ metadata })
+        .update({ metadata: mergedMetadata })
         .eq("id", messageId);
     } catch (err) {
       logger.debug("Failed to update message metadata", { messageId, error: err.message });
@@ -249,9 +277,13 @@ export const supabaseService = {
     if (convError) throw convError;
     if (!conv) return null;
 
+    const msgColumns = supportsUser
+      ? "id, role, content, created_at, metadata"
+      : "id, role, content, created_at";
+
     const { data: messages, error: msgError } = await supabase
       .from("messages")
-      .select("id, role, content, created_at")
+      .select(msgColumns)
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: true });
 

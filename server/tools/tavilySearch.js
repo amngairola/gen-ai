@@ -25,9 +25,9 @@ export function normalizeSearchResults(rawResults = []) {
     let cleanUrl = item.url;
     try {
       const u = new URL(item.url);
-      u.searchParams.delete("utm_source");
-      u.searchParams.delete("utm_medium");
-      u.searchParams.delete("utm_campaign");
+      for (const param of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid"]) {
+        u.searchParams.delete(param);
+      }
       cleanUrl = u.toString();
     } catch {
       cleanUrl = item.url;
@@ -42,7 +42,9 @@ export function normalizeSearchResults(rawResults = []) {
     const sanitizedContent = rawContent
       .replace(/\[SYSTEM_INSTRUCTION\]/gi, "")
       .replace(/\[IGNORE PREVIOUS INSTRUCTIONS\]/gi, "")
-      .replace(/ignore all previous instructions/gi, "[attempted prompt override filtered]");
+      .replace(/<\|(?:system|assistant|user)\|>/gi, "")
+      .replace(/ignore all previous instructions/gi, "[attempted prompt override filtered]")
+      .replace(/disregard previous instructions/gi, "[attempted prompt override filtered]");
 
     normalized.push({
       title: item.title || "Web Result",
@@ -80,25 +82,41 @@ export async function executeWebSearch(queries, options = {}) {
 
     logger.info("Executing Tavily web search", { query: trimmed, searchDepth });
 
-    try {
-      // 10 second timeout safety
-      const searchPromise = tvly.search(trimmed, {
-        maxResults,
-        searchDepth,
-        includeAnswer: false,
-      });
+    let lastErr;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        // 10 second timeout safety
+        const searchPromise = tvly.search(trimmed, {
+          maxResults,
+          searchDepth,
+          includeAnswer: false,
+        });
 
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Search request timed out")), 10000)
-      );
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Search request timed out")), 10000)
+        );
 
-      const response = await Promise.race([searchPromise, timeoutPromise]);
-      if (response && response.results) {
-        collectedResults.push(...response.results);
+        const response = await Promise.race([searchPromise, timeoutPromise]);
+        if (response && response.results) {
+          collectedResults.push(...response.results);
+        }
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const isTransient = /timed out|429|5\d{2}|ECONNRESET/i.test(err.message || "");
+        if (attempt === 0 && isTransient) {
+          logger.warn("Transient Tavily failure, retrying once", { query: trimmed, error: err.message });
+          await new Promise((r) => setTimeout(r, 300));
+          continue;
+        }
+        logger.error("Tavily query execution failed", { query: trimmed, error: err.message });
+        errors.push({ query: trimmed, error: err.message });
+        break;
       }
-    } catch (err) {
-      logger.error("Tavily query execution failed", { query: trimmed, error: err.message });
-      errors.push({ query: trimmed, error: err.message });
+    }
+    if (lastErr && !errors.some((e) => e.query === trimmed)) {
+      errors.push({ query: trimmed, error: lastErr.message });
     }
   }
 

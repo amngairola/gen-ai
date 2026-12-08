@@ -1,49 +1,93 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ArrowUp, ImagePlus, X } from "lucide-react";
+
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
 export default function ChatInput({ onSend, loading }) {
   const [input, setInput] = useState("");
+  const [attachment, setAttachment] = useState(null);
+  const [fileError, setFileError] = useState("");
+  const fileInput = useRef(null);
+  const textarea = useRef(null);
 
-  const handleSubmit = () => {
-    if (!input.trim() || loading) return;
-
-    onSend(input);
-    setInput("");
+  const chooseImage = (file) => {
+    setFileError("");
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setFileError("Choose an image file such as JPG or PNG.");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setFileError("Image must be 6 MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      setAttachment({
+        name: file.name,
+        preview: dataUrl,
+        base64: dataUrl.split(",")[1] || "",
+        mimeType: file.type,
+      });
+    };
+    reader.onerror = () => setFileError("This image could not be opened. Try another file.");
+    reader.readAsDataURL(file);
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
+  const handleSubmit = () => {
+    if ((!input.trim() && !attachment) || loading) return;
+    onSend(input, attachment);
+    setInput("");
+    setAttachment(null);
+    setFileError("");
+    if (textarea.current) textarea.current.style.height = "auto";
+    if (fileInput.current) fileInput.current.value = "";
+  };
+
+  const handleKeyDown = (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
       handleSubmit();
     }
   };
 
   return (
-    <div className="w-full px-4 pb-4">
-      <div className="mx-auto max-w-3xl">
-        <div className="flex items-end gap-3 rounded-2xl border border-white/15 bg-[#303030] p-3 shadow-lg focus-within:border-white/30">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={loading ? "Pragya is thinking..." : "Message Pragya..."}
-            disabled={loading}
-            rows={1}
-            className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 text-sm text-white outline-none placeholder:text-gray-500 disabled:opacity-50"
-          />
-
-          <button
-            onClick={handleSubmit}
-            disabled={!input.trim() || loading}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-black transition hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            {loading ? "..." : "↑"}
+    <div className="composer-wrap">
+      <div className="composer-shell">
+        {attachment && (
+          <div className="attachment-preview">
+            <img src={attachment.preview} alt="Question attachment preview" />
+            <span>{attachment.name}</span>
+            <button className="remove-attachment" aria-label="Remove image" onClick={() => { setAttachment(null); if (fileInput.current) fileInput.current.value = ""; }}><X size={14} /></button>
+          </div>
+        )}
+        <textarea
+          ref={textarea}
+          value={input}
+          onChange={(event) => {
+            setInput(event.target.value);
+            event.target.style.height = "auto";
+            event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`;
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder={loading ? "Working through your question…" : "Ask a question or upload a photo"}
+          disabled={loading}
+          rows={1}
+          aria-label="Message Pragya"
+        />
+        <div className="composer-actions">
+          <div className="composer-tools">
+            <input ref={fileInput} type="file" accept="image/*" className="visually-hidden" onChange={(event) => chooseImage(event.target.files?.[0])} />
+            <button className="tool-button" onClick={() => fileInput.current?.click()} disabled={loading} aria-label="Upload question image" title="Upload a question image"><ImagePlus size={18} /><span>Image</span></button>
+          </div>
+          <button className="send-button" onClick={handleSubmit} disabled={(!input.trim() && !attachment) || loading} aria-label="Send message">
+            <ArrowUp size={19} />
           </button>
         </div>
-
-        <p className="mt-3 text-center text-xs text-gray-500">
-          Pragya AI can make mistakes. Verify important information from sources.
-        </p>
       </div>
+      {fileError && <p className="composer-error" role="alert">{fileError}</p>}
+      <p className="composer-disclaimer">Pragya can make mistakes. Check important answers against your textbook and board papers.</p>
     </div>
   );
 }
