@@ -22,8 +22,10 @@ build/
 .cache/
 *.local
 
-# Locally downloaded UBSE papers are sourced data, not application artifacts
+# Locally downloaded UBSE papers & ingestion state are sourced data, not application artifacts
 server/data/ubse-papers/*.pdf
+server/data/ubse-papers/downloads/
+server/data/ubse-papers/ingestion-status.json
 
 # OS & editor files
 .DS_Store

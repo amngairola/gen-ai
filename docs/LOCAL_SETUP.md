@@ -43,9 +43,21 @@ The API defaults to port 2000; Vite selects its normal available development por
 
 ## Uttarakhand Board paper RAG
 
-The app can capture class, subject, stream, language, and an optional question image. The backend's image flow uses Gemini Vision to extract question text; the image itself is not persisted. UBSE paper embeddings use Pinecone Inference `llama-text-embed-v2` at 768 dimensions, then vectors are stored and queried in the `ubse_papers` namespace. This model supports Hindi and 26 languages according to Pinecone's [model card](https://docs.pinecone.io/models/llama-text-embed-v2). No paper manifest or ingestion is included yet, so paper-based retrieval remains empty until a source-reviewed manifest is assembled and ingestion is run.
+The app can capture class, subject, stream, language, and an optional question image. The backend's image flow uses Gemini Vision to extract question text; the image itself is not persisted. UBSE paper ingestion (`server/rag/pyq/`) and retrieval (`server/rag/ubsePaperService.js`) both use Google Gemini `gemini-embedding-001` at 768 dimensions and store/query chunks in the isolated `ubse_papers` Pinecone namespace, with automatic HTML-to-PDF conversion and `gemini-2.5-flash` OCR fallback for scanned PDFs.
 
-Create `server/data/ubse-papers/manifest.json` using the schema in `server/data/ubse-papers/README.md`, then run `npm --prefix server run estimate:ubse` first. This downloads and parses listed PDFs into a temporary folder but makes no embedding or vector-write calls. Review its measured volume and Pinecone Inference cost before running `npm --prefix server run ingest:ubse`, which embeds chunks through Pinecone and writes vectors to the dedicated namespace. Both commands may fail if public-source downloads are blocked or a PDF is scanned; ingestion does not yet OCR scanned papers.
+You can run the ingestion pipeline on a single PDF/HTML/TXT (`--file=`), multiple files (`--files=`), direct public URL (`--url=`), official UBSE public page discovery (`--discover`), or a reviewed `server/data/ubse-papers/manifest.json` (`--manifest=`):
+
+```powershell
+# Dry-run estimate (extracts & chunks locally, zero embedding/Pinecone writes)
+npm --prefix server run estimate:ubse
+node server/scripts/ingest-ubse-papers.js --file=path/to/paper.pdf --class=10 --subject=Science --year=2025
+
+# Full ingestion into Pinecone ubse_papers (use --reingest to refresh updated files)
+npm --prefix server run ingest:ubse
+node server/scripts/ingest-ubse-papers.js --file=path/to/paper.pdf --class=10 --subject=Science --year=2025 --ingest
+```
+
+The pipeline tracks SHA-256 content hashes in `server/data/ubse-papers/ingestion-status.json` so re-runs skip unchanged papers automatically. Note that generic user document preparation (`server/rag/prepare.js`) still uses `PDFLoader` without OCR, whereas UBSE paper ingestion (`server/rag/pyq/extractionService.js`) includes Gemini PDF OCR fallback.
 
 ## Troubleshooting
 
@@ -53,5 +65,5 @@ Create `server/data/ubse-papers/manifest.json` using the schema in `server/data/
 - **Supabase connectivity/schema:** local read-only conversation listing returned HTTP 200 on 2026-12-02. If deployment fails, check the hosted URL, outbound network/DNS, server credential configuration and project availability, then confirm schema, Auth anonymous sign-in, and RLS separately. Hosted state remains unverified.
 - **Empty history/RAG:** confirm migration/schema, Pinecone index/host, and embedding dimensions/model. Missing Gemini falls back to 768 zeros, which can make similarity search meaningless.
 - **CORS:** set `CORS_ORIGINS` to the exact deployed frontend origin(s), comma-separated. Production does not automatically allow arbitrary origins.
-- **PDF has no text:** scanned/image-only PDFs fail extraction in `server/rag/prepare.js`; OCR is not implemented.
+- **PDF has no text:** `server/rag/prepare.js` requires selectable PDF text, while UBSE paper ingestion (`server/rag/pyq/extractionService.js`) automatically falls back to Gemini Vision PDF OCR (`gemini-2.5-flash`) for scanned question papers under 20 MB.
 - **Client cannot reach API:** check `VITE_API_URL` and API port, then call `/api/health`. Health reports configuration presence only.

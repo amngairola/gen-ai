@@ -11,7 +11,7 @@ Pragya AI is a full-stack conversational AI agent built with **React 19**, **Exp
 - **Long-Term Conversation Memory & Date Intelligence**: Retrieves past discussions across conversations using deterministic timezone-aware date/DST bounds (`dateResolver.js`), PostgreSQL keyword search, and user-scoped Pinecone vector similarity with stale-vector filtering.
 - **Live Web Search & Prompt-Injection Defense**: Exposes `webSearch` (Tavily) as the sole external LLM tool with URL canonicalization, deduplication, transient retry, 10s timeouts, and injection sanitization.
 - **Historical vs. Current Verification**: Compares previously discussed facts/pricing against current web findings (`comparisonService.js`), preserving billing terms (monthly/annual, per-seat/flat, tier, currency) and reporting missing baselines honestly.
-- **On-Demand Document RAG & UBSE Study Assistant**: Retrieves relevant chunks (`similaritySearchWithScore >= 0.3`) from Pinecone with source/page attribution, isolates UBSE Class 10/12 past-paper retrieval into `ubse_papers` (`llama-text-embed-v2`), and transcribes uploaded question photos via Gemini Vision.
+- **On-Demand Document RAG & Automated UBSE PYQ Pipeline**: Retrieves relevant chunks (`similaritySearchWithScore >= 0.3`) from Pinecone with source/page attribution; discovers, acquires, converts HTML-to-PDF, extracts/OCRs (Gemini Vision fallback), question-chunks, embeds (`gemini-embedding-001` 768D), and queries UBSE Class 10/12 previous-year question papers in the isolated `ubse_papers` namespace; and transcribes uploaded question photos via Gemini Vision.
 
 ---
 
@@ -32,7 +32,7 @@ Pragya AI is a full-stack conversational AI agent built with **React 19**, **Exp
 | **Backend** | Node.js (ESM), Express 5, CORS, custom rate limiter & structured logger |
 | **LLM & Web Search** | Groq SDK (`openai/gpt-oss-120b` default), Tavily (`@tavily/core`) |
 | **Database & Auth** | Supabase PostgreSQL (with RLS) + Supabase Auth (Anonymous & Google OAuth JWTs) |
-| **Embeddings & Vector DB** | Google Gemini (`gemini-embedding-001` 768D & `gemini-2.5-flash` Vision), Pinecone Inference (`llama-text-embed-v2` 768D), Pinecone (`rag-documents-v2`) |
+| **Embeddings & Vector DB** | Google Gemini (`gemini-embedding-001` 768D & `gemini-2.5-flash` Vision / PDF OCR), Pinecone (`rag-documents-v2`) |
 | **Testing & Tooling** | Node.js native test runner (`node --test`), ESLint, Vite build |
 
 ---
@@ -82,7 +82,7 @@ For full architectural details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 │   │   └── supabaseService.js
 │   ├── memory/conversationMemory.js     # Chronological, keyword & vector memory retrieval
 │   ├── middleware/                      # auth.js, security.js, errorHandler.js
-│   ├── rag/                             # documentService.js, ubsePaperService.js, embedding models, imageQuestionService.js, prepare.js
+│   ├── rag/                             # documentService.js, ubsePaperService.js, pyq/* pipeline, embeddingModel.js, imageQuestionService.js, prepare.js
 │   ├── routes/agentRoute.js
 │   ├── scripts/                         # build.js (syntax check), ingest-ubse-papers.js
 │   ├── services/comparisonService.js    # Historical vs. current verification rules
@@ -92,7 +92,7 @@ For full architectural details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 │   ├── index.js & app.js
 │   └── package.json
 ├── scripts/                             # verifyLiveIntegrations.js, testRealMemoryRetrieval.js
-├── tests/                               # Unit & integration tests (57 tests across 8 suites)
+├── tests/                               # Unit & integration tests (68 tests across 8 suites)
 ├── docs/                                # Detailed technical documentation
 ├── .env.example
 ├── DESIGN.md
@@ -176,15 +176,19 @@ See [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) for full variable descriptions.
   ```bash
   node --env-file=server/.env server/indexPdf.js
   ```
-- **UBSE Past-Paper Ingestion (`ubse_papers` namespace)**:
-  1. Create `server/data/ubse-papers/manifest.json` per [server/data/ubse-papers/README.md](server/data/ubse-papers/README.md).
-  2. Estimate token/vector usage first (no API writes):
+- **UBSE Past-Paper PYQ Pipeline (`ubse_papers` namespace)**:
+  1. Supply local PDFs/HTML/TXT (`--file=`, `--files=`), direct public URLs (`--url=`), public UBSE portal discovery (`--discover`), or a reviewed `server/data/ubse-papers/manifest.json` per [server/data/ubse-papers/README.md](server/data/ubse-papers/README.md).
+  2. Estimate chunks and pages first (dry run — no embedding or Pinecone writes):
      ```bash
      npm --prefix server run estimate:ubse
+     # or with a direct file/URL:
+     node server/scripts/ingest-ubse-papers.js --file=path/to/paper.pdf --class=10 --subject=Science --year=2025
      ```
-  3. Ingest after reviewing the estimate:
+  3. Ingest into Pinecone `ubse_papers` (`gemini-embedding-001`, 768D):
      ```bash
      npm --prefix server run ingest:ubse
+     # or with flags (--reingest removes stale vectors for updated papers):
+     node server/scripts/ingest-ubse-papers.js --file=path/to/paper.pdf --class=10 --subject=Science --year=2025 --ingest
      ```
 
 See [docs/MEMORY_AND_RAG.md](docs/MEMORY_AND_RAG.md).
@@ -210,7 +214,7 @@ npm run dev:client
 ## Testing
 
 ```bash
-# Run automated unit & integration tests (57 tests across 8 suites)
+# Run automated unit & integration tests (68 tests across 8 suites)
 npm test
 
 # Backend JavaScript syntax validation

@@ -1,164 +1,221 @@
-import fs from "node:fs/promises";
-import os from "node:os";
+import dotenv from "dotenv";
+import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
-import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
-import pineconeIndex from "../config/pineconeClient.js";
-import { ubseEmbeddings } from "../rag/pineconeEmbeddingModel.js";
-import { normalizeSubject, UBSE_PAPERS_NAMESPACE } from "../rag/ubsePaperService.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(__dirname, "..");
-const repoRoot = path.resolve(__dirname, "../..");
-const options = new Set(process.argv.slice(2));
-const manifestArg = process.argv.slice(2).find((value) => value.startsWith("--manifest="));
-const manifestPath = manifestArg
-  ? path.resolve(process.cwd(), manifestArg.slice("--manifest=".length))
-  : path.resolve(serverRoot, "data/ubse-papers/manifest.json");
-const doIngest = options.has("--ingest");
-const minYear = 2017;
-const maxYear = 2026;
-const chunker = new RecursiveCharacterTextSplitter({ chunkSize: 500, chunkOverlap: 100 });
-const TOKENS_PER_MILLION_USD = 0.16;
-const MAX_PDF_BYTES = 40 * 1024 * 1024;
+const defaultManifestPath = path.resolve(serverRoot, "data/ubse-papers/manifest.json");
 
-function hash(value) {
-  return crypto.createHash("sha256").update(value).digest("hex");
-}
+dotenv.config({ path: path.resolve(serverRoot, ".env") });
+dotenv.config({ path: path.resolve(serverRoot, "../.env") });
 
-function cleanPaper(paper) {
-  const classLevel = String(paper.classLevel || "");
-  const year = Number(paper.year);
-  if (!/^(10|12)$/.test(classLevel) || year < minYear || year > maxYear) return null;
-  if (!paper.subject || !paper.title || !paper.downloadUrl || !paper.sourceUrl) {
-    throw new Error(`Manifest entry is missing subject/title/downloadUrl/sourceUrl (year ${year}, class ${classLevel}).`);
-  }
-  const sourceType = paper.sourceType === "official" ? "official" : "mirror";
-  return {
-    ...paper,
-    board: "UBSE",
-    classLevel,
-    year,
-    subject: String(paper.subject).trim(),
-    subjectKey: normalizeSubject(String(paper.subject)),
-    stream: String(paper.stream || ""),
-    medium: String(paper.medium || "Bilingual"),
-    sourceType,
-    verifiedAgainstUbse: sourceType === "official" || Boolean(paper.verifiedAgainstUbse),
+import {
+  UBSE_OFFICIAL_SOURCES,
+  discoverPapersFromPublicPage,
+} from "../rag/pyq/discoveryService.js";
+import {
+  DEFAULT_STATUS_PATH,
+  runPyqIngestionPipeline,
+} from "../rag/pyq/pipeline.js";
+import { DEFAULT_PYQ_STORAGE_DIR } from "../rag/pyq/acquisitionService.js";
+
+function parseCliArgs(argv = []) {
+  const opts = {
+    ingest: false,
+    reingest: false,
+    files: [],
+    urls: [],
+    discoverUrls: [],
+    manifestPath: null,
+    statusPath: DEFAULT_STATUS_PATH,
+    storageDir: DEFAULT_PYQ_STORAGE_DIR,
+    defaults: {},
+    help: false,
   };
-}
 
-async function fetchPdf(paper, tempDir) {
-  if (paper.localPath) {
-    const localPath = path.resolve(repoRoot, paper.localPath);
-    return localPath;
+  for (const arg of argv) {
+    if (arg === "--help" || arg === "-h") {
+      opts.help = true;
+    } else if (arg === "--ingest") {
+      opts.ingest = true;
+    } else if (arg === "--reingest") {
+      opts.reingest = true;
+    } else if (arg === "--discover") {
+      opts.discoverUrls.push(UBSE_OFFICIAL_SOURCES.questionPapersPage);
+    } else if (arg.startsWith("--discover=")) {
+      const target = arg.slice("--discover=".length).trim();
+      opts.discoverUrls.push(target || UBSE_OFFICIAL_SOURCES.questionPapersPage);
+    } else if (arg.startsWith("--file=")) {
+      const target = arg.slice("--file=".length).trim();
+      if (target) opts.files.push(target);
+    } else if (arg.startsWith("--files=")) {
+      const list = arg
+        .slice("--files=".length)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      opts.files.push(...list);
+    } else if (arg.startsWith("--url=")) {
+      const target = arg.slice("--url=".length).trim();
+      if (target) opts.urls.push(target);
+    } else if (arg.startsWith("--manifest=")) {
+      opts.manifestPath = arg.slice("--manifest=".length).trim();
+    } else if (arg.startsWith("--statusFile=")) {
+      opts.statusPath = path.resolve(arg.slice("--statusFile=".length).trim());
+    } else if (arg.startsWith("--storageDir=")) {
+      opts.storageDir = path.resolve(arg.slice("--storageDir=".length).trim());
+    } else if (arg.startsWith("--board=")) {
+      opts.defaults.board = arg.slice("--board=".length).trim();
+    } else if (arg.startsWith("--class=")) {
+      opts.defaults.classLevel = arg.slice("--class=".length).trim();
+    } else if (arg.startsWith("--subject=")) {
+      opts.defaults.subject = arg.slice("--subject=".length).trim();
+    } else if (arg.startsWith("--year=")) {
+      const yr = Number(arg.slice("--year=".length).trim());
+      if (Number.isFinite(yr)) opts.defaults.year = yr;
+    } else if (arg.startsWith("--examType=")) {
+      opts.defaults.examType = arg.slice("--examType=".length).trim();
+    } else if (arg.startsWith("--language=")) {
+      opts.defaults.language = arg.slice("--language=".length).trim();
+    } else if (arg.startsWith("--stream=")) {
+      opts.defaults.stream = arg.slice("--stream=".length).trim();
+    }
   }
 
-  const response = await fetch(paper.downloadUrl, { redirect: "follow" });
-  if (!response.ok) throw new Error(`Download failed (${response.status}) for ${paper.title}.`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length > MAX_PDF_BYTES) throw new Error(`PDF exceeds 40 MB: ${paper.title}.`);
-  if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
-    throw new Error(`Download is not a PDF: ${paper.title}. Check the source link or access restrictions.`);
-  }
-
-  const filePath = path.join(tempDir, `${hash(paper.downloadUrl)}.pdf`);
-  await fs.writeFile(filePath, bytes);
-  return filePath;
+  return opts;
 }
 
-async function preparePaper(paper, tempDir) {
-  const filePath = await fetchPdf(paper, tempDir);
-  const pages = await new PDFLoader(filePath).load();
-  const nonEmpty = pages.filter((page) => page.pageContent?.trim());
-  if (!nonEmpty.length) throw new Error(`No extractable text in ${paper.title}; scanned papers need OCR before indexing.`);
-  const preparedDocs = nonEmpty.map((page, pageIndex) => ({
-    pageContent: page.pageContent,
-    metadata: {
-      board: paper.board,
-      classLevel: paper.classLevel,
-      subject: paper.subject,
-      subjectKey: paper.subjectKey,
-      year: paper.year,
-      stream: paper.stream,
-      medium: paper.medium,
-      paperTitle: paper.title,
-      paperUrl: paper.paperUrl || paper.sourceUrl,
-      sourceUrl: paper.sourceUrl,
-      sourceType: paper.sourceType,
-      verifiedAgainstUbse: paper.verifiedAgainstUbse,
-      page: Number(page.metadata?.loc?.pageNumber || pageIndex + 1),
-    },
-  }));
-  const chunks = await chunker.splitDocuments(preparedDocs);
-  return { pages: nonEmpty.length, chars: nonEmpty.reduce((sum, page) => sum + page.pageContent.length, 0), chunks };
+function printUsage() {
+  console.log(`
+UBSE Previous-Year Question Paper (PYQ) Ingestion CLI
+
+Usage:
+  node scripts/ingest-ubse-papers.js [options]
+
+Sources (provide one or more):
+  --file=<path>           Ingest a single local PDF, HTML, or TXT paper
+  --files=<p1>,<p2>       Ingest multiple comma-separated local papers
+  --url=<https://...>     Download (and convert HTML if needed) from a public paper URL
+  --discover[=<url>]      Discover public PDF/paper links from UBSE official portal
+  --manifest=<path>       JSON array of paper records (defaults to data/ubse-papers/manifest.json)
+
+Modes & Metadata:
+  --ingest                Generate Gemini embeddings and upsert into Pinecone (default is dry-run estimate)
+  --reingest              Force re-processing of previously ingested papers and remove stale chunks
+  --class=<10|12>         Default class level override
+  --subject=<name>        Default subject override
+  --year=<YYYY>           Default exam year override
+  --language=<lang>       Default language/medium override
+  --examType=<type>       Default exam type (e.g., Board, Sample)
+  --statusFile=<path>     Custom ingestion status ledger path
+  --storageDir=<path>     Custom directory for downloaded/converted PDFs
+`);
+}
+
+async function collectRawPapers(opts) {
+  const papers = [];
+
+  for (const filePath of opts.files) {
+    const resolved = path.resolve(filePath);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`Supplied paper file does not exist: ${resolved}`);
+    }
+    papers.push({
+      filePath: resolved,
+      filename: path.basename(resolved),
+      sourceType: "manual_file",
+      verifiedAgainstUbse: true,
+      ...opts.defaults,
+    });
+  }
+
+  for (const paperUrl of opts.urls) {
+    papers.push({
+      paperUrl,
+      sourceUrl: paperUrl,
+      sourceType: paperUrl.includes("ubse.uk.gov.in") ? "official" : "mirror",
+      verifiedAgainstUbse: paperUrl.includes("ubse.uk.gov.in"),
+      ...opts.defaults,
+    });
+  }
+
+  for (const pageUrl of opts.discoverUrls) {
+    console.log(`Discovering UBSE question papers from ${pageUrl}...`);
+    const discovered = await discoverPapersFromPublicPage(pageUrl, {
+      defaults: opts.defaults,
+    });
+    console.log(`Discovered ${discovered.length} candidate paper link(s) from ${pageUrl}.`);
+    papers.push(...discovered);
+  }
+
+  const effectiveManifest = opts.manifestPath ? path.resolve(opts.manifestPath) : defaultManifestPath;
+  const shouldLoadManifest = Boolean(opts.manifestPath) || (papers.length === 0 && fs.existsSync(effectiveManifest));
+
+  if (shouldLoadManifest) {
+    if (!fs.existsSync(effectiveManifest)) {
+      throw new Error(`Manifest file not found: ${effectiveManifest}`);
+    }
+    const parsed = JSON.parse(fs.readFileSync(effectiveManifest, "utf8"));
+    if (!Array.isArray(parsed)) {
+      throw new Error(`Manifest must be a JSON array: ${effectiveManifest}`);
+    }
+    for (const entry of parsed) {
+      papers.push({ ...opts.defaults, ...entry });
+    }
+  }
+
+  return papers;
 }
 
 async function main() {
-  const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
-  const papers = manifest.papers?.map(cleanPaper).filter(Boolean) || [];
-  if (!papers.length) throw new Error(`No Class 10/12 papers for ${minYear}-${maxYear} in ${manifestPath}.`);
-
-  if (doIngest && (!process.env.PINECONE_API_KEY || !pineconeIndex)) {
-    throw new Error("UBSE ingestion requires PINECONE_API_KEY and PINECONE_INDEX_HOST.");
+  const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.help) {
+    printUsage();
+    return;
   }
 
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "ubse-papers-"));
-  try {
-    const prepared = [];
-    let totalChars = 0;
-    let totalPages = 0;
-    for (let index = 0; index < papers.length; index += 1) {
-      const result = await preparePaper(papers[index], tempDir);
-      totalChars += result.chars;
-      totalPages += result.pages;
-      prepared.push(...result.chunks);
-      console.log(`Parsed ${index + 1}/${papers.length}: class ${papers[index].classLevel}, ${papers[index].subject}, ${papers[index].year} — ${result.pages} text pages, ${result.chunks.length} chunks`);
-    }
+  const rawPapers = await collectRawPapers(opts);
+  if (rawPapers.length === 0) {
+    console.log(
+      "No UBSE question papers supplied and no data/ubse-papers/manifest.json found. " +
+        "Pass --file=..., --files=..., --url=..., --discover, or --manifest=... (use --help for examples)."
+    );
+    return;
+  }
 
-    // A conservative token range: lower-bound 4 characters/token, upper-bound
-    // 2.5 characters/token. This intentionally avoids API token-count calls.
-    const tokenLow = Math.ceil(totalChars / 4);
-    const tokenHigh = Math.ceil(totalChars / 2.5);
-    const highPaidUsd = (tokenHigh / 1_000_000) * TOKENS_PER_MILLION_USD;
-    const estimatedStorageBytes = prepared.reduce((sum, chunk) => sum + 768 * 4 + Buffer.byteLength(chunk.pageContent) + 900, 0);
+  if (opts.ingest && (!process.env.PINECONE_API_KEY || !process.env.GEMINI_API_KEY)) {
+    throw new Error(
+      "PINECONE_API_KEY and GEMINI_API_KEY must be set before running with --ingest."
+    );
+  }
 
-    console.log("\nUBSE ingestion estimate (no provider call or Pinecone write was made):");
-    console.log(`papers=${papers.length} text_pages=${totalPages} extracted_characters=${totalChars} chunks=${prepared.length}`);
-    console.log(`embedding_input_tokens_estimate=${tokenLow}-${tokenHigh}`);
-    console.log(`Pinecone Inference planning estimate at $0.16/1M tokens: up to $${highPaidUsd.toFixed(4)} (verify current account pricing/quota)`);
-    console.log(`Pinecone estimated vector+metadata payload: ${(estimatedStorageBytes / (1024 * 1024)).toFixed(2)} MiB; check the account plan/region for actual billed usage.`);
-    if (!doIngest) {
-      console.log("Estimate only. Pass --ingest after reviewing the usage estimate to embed and upsert into the dedicated namespace.");
-      return;
-    }
+  const summary = await runPyqIngestionPipeline(rawPapers, {
+    ingest: opts.ingest,
+    reingest: opts.reingest,
+    statusPath: opts.statusPath,
+    storageDir: opts.storageDir,
+    defaults: opts.defaults,
+  });
 
-    const namespace = pineconeIndex.namespace(UBSE_PAPERS_NAMESPACE);
-    const batchSize = 32;
-    let upserted = 0;
-    for (let index = 0; index < prepared.length; index += batchSize) {
-      const batch = prepared.slice(index, index + batchSize);
-      const vectors = await ubseEmbeddings.embedDocuments(batch.map((doc) => doc.pageContent));
-      if (vectors.length !== batch.length || vectors.some((vector) => vector.length !== 768 || vector.every((value) => value === 0))) {
-        throw new Error("Pinecone returned an invalid embedding; refusing to write this batch.");
-      }
+  console.log("\n=== UBSE PYQ Ingestion Summary ===");
+  console.log(JSON.stringify({
+    mode: opts.ingest ? (opts.reingest ? "ingest+reingest" : "ingest") : "estimate",
+    totalDiscovered: summary.totalDiscovered,
+    processed: summary.processed,
+    skippedUnchanged: summary.skippedUnchanged,
+    failed: summary.failed,
+    totalChunks: summary.totalChunks,
+    vectorsUpserted: summary.vectorsUpserted,
+    errors: summary.errors,
+  }, null, 2));
 
-      await namespace.upsert(batch.map((doc, vectorIndex) => ({
-        id: `ubse-${hash(`${doc.metadata.sourceUrl}|${doc.metadata.page}|${doc.pageContent}`)}`,
-        values: vectors[vectorIndex],
-        metadata: { ...doc.metadata, text: doc.pageContent },
-      })));
-      upserted += batch.length;
-      console.log(`Upserted ${upserted}/${prepared.length} chunks in namespace ${UBSE_PAPERS_NAMESPACE}.`);
-    }
-  } finally {
-    await fs.rm(tempDir, { recursive: true, force: true });
+  if (summary.failed > 0 && summary.processed === 0) {
+    process.exitCode = 1;
   }
 }
 
-main().catch((error) => {
-  console.error(`UBSE paper task failed: ${error.message}`);
-  process.exitCode = 1;
+main().catch((err) => {
+  console.error("UBSE PYQ ingestion error:", err.message);
+  process.exit(1);
 });

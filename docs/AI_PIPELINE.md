@@ -13,7 +13,7 @@ Queries are classified deterministically before calling Groq to avoid unnecessar
 | `HISTORICAL_VERIFICATION` | Historical signals + `"still accurate"`, `"pricing changed"`, `"any updates"`, `"today"`, etc. | `conversationMemory` + `comparisonService` | Enabled (`"auto"`) |
 | `CURRENT_INFO` | `"current"`, `"latest"`, `"today"`, `"weather"`, `"latest pricing"`, `"changelog"` | Active history only | Enabled (`"auto"`) |
 | `DOCUMENT_RAG` | `"document"`, `"pdf"`, `"file"`, `"uploaded"`, `"manual"`, `"policy"` | `retrieveDocumentContext` (`score >= 0.3`) | Disabled (`"none"`) |
-| `UBSE_STUDENT_RAG` | Class `10`/`12` with selected subject or academic/exam keywords | `retrieveUbsePaperContext` (`ubse_papers`) | Disabled (`"none"`) |
+| `UBSE_STUDENT_RAG` | Class `10`/`12` with selected subject/academic signals, or explicit PYQ/previous-year/board-paper/section/year queries | `retrieveUbsePaperContext` (`ubse_papers`, with year/range/section/language filters) | Disabled (`"none"`) |
 
 ## 2. Single External Tool Restriction (`webSearch`)
 - Only **one** external tool (`webSearch`, implemented in [server/tools/tavilySearch.js](../server/tools/tavilySearch.js)) is exposed to Groq.
