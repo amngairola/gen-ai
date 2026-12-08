@@ -1,13 +1,32 @@
-import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
-
+import fs from "node:fs/promises";
+import { PDFParse } from "pdf-parse";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 
 import vectorStore from "../config/vectorStore.js";
 import { embeddings } from "./embeddingModel.js";
 
+async function loadPdfDocuments(filePath) {
+  const buffer = await fs.readFile(filePath);
+  const parser = new PDFParse({ data: buffer });
+  try {
+    const parsed = await parser.getText();
+    const pages = Array.isArray(parsed?.pages) && parsed.pages.length > 0
+      ? parsed.pages
+      : [{ text: parsed?.text || "", num: 1 }];
+    return pages.map((page, idx) => ({
+      pageContent: String(page.text || ""),
+      metadata: {
+        source: filePath,
+        loc: { pageNumber: Number(page.num || idx + 1) },
+      },
+    }));
+  } finally {
+    await parser.destroy();
+  }
+}
+
 export async function indexTheDoc(path) {
-  const loader = new PDFLoader(path);
-  const docs = await loader.load();
+  const docs = await loadPdfDocuments(path);
 
   console.log("PDF pages loaded:", docs.length);
 

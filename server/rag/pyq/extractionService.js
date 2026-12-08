@@ -1,7 +1,27 @@
 import fs from "node:fs/promises";
-import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
+import { PDFParse } from "pdf-parse";
 import { GoogleGenAI } from "@google/genai";
 import { logger } from "../../utils/logger.js";
+
+async function defaultPdfLoader(pdfPath) {
+  const buffer = await fs.readFile(pdfPath);
+  const parser = new PDFParse({ data: buffer });
+  try {
+    const parsed = await parser.getText();
+    const pages = Array.isArray(parsed?.pages) && parsed.pages.length > 0
+      ? parsed.pages
+      : [{ text: parsed?.text || "", num: 1 }];
+    return pages.map((page, idx) => ({
+      pageContent: String(page.text || ""),
+      metadata: {
+        source: pdfPath,
+        loc: { pageNumber: Number(page.num || idx + 1) },
+      },
+    }));
+  } finally {
+    await parser.destroy();
+  }
+}
 
 const MIN_TOTAL_CHARS_THRESHOLD = 120;
 const MIN_CHARS_PER_PAGE_THRESHOLD = 40;
@@ -90,7 +110,7 @@ export async function runGeminiPdfOcr(
  */
 export async function extractPaperContent(
   acquisitionResult,
-  { pdfLoaderFactory = (p) => new PDFLoader(p), ocrRunner = runGeminiPdfOcr } = {}
+  { pdfLoaderFactory = (p) => ({ load: () => defaultPdfLoader(p) }), ocrRunner = runGeminiPdfOcr } = {}
 ) {
   // If converted from HTML/text with full UTF-8 (e.g. Hindi Devanagari) already preserved, split cleanly into pages
   if (acquisitionResult.convertedFromHtml && acquisitionResult.preservedText) {
